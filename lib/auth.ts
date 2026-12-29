@@ -14,18 +14,21 @@ export function verifyPassword(password: string, salt: string, expected: string)
 }
 const tokenHash = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 
-export async function createSession(userId: string, label = "Web session") {
+export async function createSession(userId: string, label = "Web session", days = SESSION_DAYS) {
   const token = crypto.randomBytes(32).toString("base64url");
   await mutate((db) => {
     db.sessions = db.sessions.filter((s) => new Date(s.expiresAt) > new Date());
-    db.sessions.push({ id: uid(), userId, tokenHash: tokenHash(token), createdAt: now(), expiresAt: new Date(Date.now() + SESSION_DAYS * 864e5).toISOString(), label });
+    db.sessions.push({ id: uid(), userId, tokenHash: tokenHash(token), createdAt: now(), expiresAt: new Date(Date.now() + days * 864e5).toISOString(), label });
   });
   return token;
 }
 
-export function sessionCookie(token: string) {
+export function sessionCookie(token: string, remember = true) {
   const secure = process.env.VERCEL || process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return `${COOKIE}=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`;
+  // remember=false → browser-session cookie (cleared when the browser closes),
+  // backed by a 1-day server session. remember=true → 30 days.
+  const maxAge = remember ? `; Max-Age=${SESSION_DAYS * 86400}` : "";
+  return `${COOKIE}=${token}; HttpOnly; Path=/; SameSite=Lax${maxAge}${secure}`;
 }
 export const clearCookie = `${COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`;
 

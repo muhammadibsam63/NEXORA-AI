@@ -1,6 +1,7 @@
 "use client";
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { X, Loader2 } from "lucide-react";
+import { X, Loader2, Copy, Check, WrapText, Download } from "lucide-react";
+import { parseFence, LANG_LABEL } from "@/lib/code-utils";
 
 /* Toasts */
 const ToastCtx = createContext<(msg: string, kind?: "success" | "error") => void>(() => {});
@@ -87,6 +88,81 @@ export function PageHead({ eyebrow, title, sub, right }: { eyebrow: string; titl
   );
 }
 
+/* ---------- premium code block: header, copy, line numbers, highlighting ---------- */
+const KEYWORDS = new Set(("const let var function return if else for while do switch case break continue new class extends super this import from export default async await try catch finally throw typeof instanceof in of void delete yield static get set interface type enum implements public private protected readonly abstract namespace declare keyof infer is as satisfies " +
+  "def print lambda pass with as import from class return if elif else for while try except finally raise yield global nonlocal assert del in is not and or None True False self " +
+  "public private protected static final void int long double float boolean char byte short new return if else for while switch case break continue class interface extends implements enum package " +
+  "fn mut impl struct trait pub use mod match loop move ref where async await " +
+  "func var const type struct interface map chan go defer select switch case default return if else for range package import " +
+  "SELECT FROM WHERE INSERT INTO UPDATE DELETE JOIN LEFT RIGHT INNER OUTER ON GROUP BY ORDER LIMIT OFFSET CREATE TABLE VALUES SET AND OR NOT NULL PRIMARY KEY").split(/\s+/));
+
+/** Lightweight safe tokenizer → React nodes (no raw HTML, no heavy deps). */
+function highlightLine(line: string, keyBase: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  const re = /(\/\/.*$|#.*$|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\b(\d+(?:\.\d+)?)\b|(<\/?[A-Za-z][\w.]*|\/>|>)|([A-Za-z_$][\w$]*)(?=\s*\()|\b([A-Z][A-Za-z0-9_$]*)\b|([A-Za-z_$][\w$-]*)(?==)|\b([A-Za-z_$][\w$]*)\b/g;
+  let last = 0; let m: RegExpExecArray | null; let i = 0;
+  while ((m = re.exec(line))) {
+    if (m.index > last) out.push(line.slice(last, m.index));
+    const [tok, comment, str, num, tag, fn, type, attr, word] = m;
+    let cls = "";
+    if (comment) cls = "tok-com";
+    else if (str) cls = "tok-str";
+    else if (num) cls = "tok-num";
+    else if (tag) cls = "tok-tag";
+    else if (fn) cls = KEYWORDS.has(fn) ? "tok-kw" : "tok-fn";
+    else if (type) cls = "tok-type";
+    else if (attr) cls = "tok-attr";
+    else if (word) cls = KEYWORDS.has(word) ? "tok-kw" : "";
+    out.push(cls ? <span key={`${keyBase}-${i++}`} className={cls}>{tok}</span> : tok);
+    last = m.index + tok.length;
+    if (comment) break;
+  }
+  if (last < line.length) out.push(line.slice(last));
+  return out.length ? out : [" "];
+}
+
+export function CodeBlock({ code, info }: { code: string; info: string }) {
+  const [copied, setCopied] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  const { lang, filename, label } = parseFence(info, code);
+  const lines = code.replace(/\n$/, "").split("\n");
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(code); } catch { /* clipboard unavailable */ }
+    setCopied(true); setTimeout(() => setCopied(false), 1600);
+  };
+  const downloadCode = () => {
+    const name = filename.split("/").pop() || `nexora-code.${lang || "txt"}`;
+    const url = URL.createObjectURL(new Blob([code], { type: "text/plain" }));
+    const a = document.createElement("a"); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
+  };
+  return (
+    <figure className="codeblock">
+      <figcaption className="codeblock-head">
+        <span className="code-dots" aria-hidden><i /><i /><i /></span>
+        <span className="code-lang">{label}</span>
+        {filename && LANG_LABEL[lang] && <span className="code-lang-sub">{LANG_LABEL[lang]}</span>}
+        <span className="code-lines">{lines.length} lines</span>
+        <span style={{ flex: 1 }} />
+        <button className={`code-btn ${wrap ? "on" : ""}`} onClick={() => setWrap(!wrap)} aria-label="Toggle line wrap" title="Toggle wrap"><WrapText size={13} /></button>
+        <button className="code-btn" onClick={downloadCode} aria-label="Download code" title="Download"><Download size={13} /></button>
+        <button className="code-btn copy" onClick={copy} aria-label="Copy code">
+          {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? "Copied" : "Copy"}
+        </button>
+      </figcaption>
+      <div className={`code-scroll ${wrap ? "wrap" : ""}`}>
+        <table className="code-table"><tbody>
+          {lines.map((ln, idx) => (
+            <tr key={idx}>
+              <td className="code-ln" aria-hidden>{idx + 1}</td>
+              <td className="code-src">{highlightLine(ln, `l${idx}`)}</td>
+            </tr>
+          ))}
+        </tbody></table>
+      </div>
+    </figure>
+  );
+}
+
 /* Safe markdown renderer (no raw HTML injection) */
 function inline(text: string, keyBase: string): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
@@ -115,14 +191,11 @@ export function Markdown({ text }: { text: string }) {
   while (i < lines.length) {
     const line = lines[i];
     if (line.startsWith("```")) {
+      const info = line.slice(3).trim();
       const buf: string[] = []; i++;
       while (i < lines.length && !lines[i].startsWith("```")) buf.push(lines[i++]);
-      i++;
-      const code = buf.join("\n");
-      blocks.push(
-        <pre key={k++}><button className="icon-btn" aria-label="Copy code" style={{ position: "absolute", top: 8, right: 8, width: 30, height: 30 }}
-          onClick={() => navigator.clipboard?.writeText(code)}>⧉</button><code>{code}</code></pre>
-      );
+      i++; // closing fence (or EOF while streaming)
+      blocks.push(<CodeBlock key={k++} code={buf.join("\n")} info={info} />);
       continue;
     }
     if (/^\|.*\|$/.test(line.trim()) && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
@@ -130,8 +203,8 @@ export function Markdown({ text }: { text: string }) {
       const rows: string[][] = []; i += 2;
       while (i < lines.length && /^\|.*\|$/.test(lines[i].trim())) { rows.push(lines[i].split("|").slice(1, -1).map((c) => c.trim())); i++; }
       blocks.push(
-        <table key={k++}><thead><tr>{head.map((h, j) => <th key={j}>{inline(h, `th${k}-${j}`)}</th>)}</tr></thead>
-        <tbody>{rows.map((r, ri) => <tr key={ri}>{r.map((c, j) => <td key={j}>{inline(c, `td${k}-${ri}-${j}`)}</td>)}</tr>)}</tbody></table>
+        <div key={k++} className="md-table-wrap"><table><thead><tr>{head.map((h, j) => <th key={j}>{inline(h, `th${k}-${j}`)}</th>)}</tr></thead>
+        <tbody>{rows.map((r, ri) => <tr key={ri}>{r.map((c, j) => <td key={j}>{inline(c, `td${k}-${ri}-${j}`)}</td>)}</tr>)}</tbody></table></div>
       );
       continue;
     }

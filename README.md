@@ -15,7 +15,12 @@ npm run build
 npm start          # http://localhost:3417
 ```
 
-Zero manual env steps to explore: open the app, choose **Explore as guest**,
+Zero manual env steps to explore: open the app and you land directly in the
+workspace as a **Guest** (isolated guest data, Guest Mode indicator in the
+top bar). Sign in / create an account anytime from the profile menu or the
+premium `/login` and `/signup` pages. Real routes: `/` workspace, `/chat`,
+`/browser`, `/research`, `/coding`, `/creative`, `/documents`, `/projects`,
+`/library`, `/tasks`, `/memory`, `/integrations`, `/activity`, `/settings`.
 and every tool works. For full AI chat, set one env var (below).
 
 Desktop (visible Browser Agent window):

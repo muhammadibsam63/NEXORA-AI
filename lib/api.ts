@@ -1,6 +1,6 @@
 import { loadDB, mutate, uid, now, logActivity, getSettings, type User } from "./store";
 import { register, login, guestUser, createSession, sessionCookie, clearCookie, userFromRequest, publicUser, rateLimit } from "./auth";
-import { classify, routeModel, hasAIKey, systemPrompt, streamOpenRouter, basicAnswer } from "./ai";
+import { classify, routeModel, hasAIKey, systemPrompt, streamOpenRouter, basicAnswer, maxTokensFor } from "./ai";
 import { MODELS, INTEGRATIONS, PROVIDERS, TOOLS } from "./registry";
 import { runResearch } from "./research";
 import { parseDocument, summarize, answerFromDoc, MAX_FILE } from "./documents";
@@ -129,7 +129,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
         if (hasAIKey() && r.findings.length) {
           try {
             let out = "";
-            for await (const chunk of streamOpenRouter({ model: "openrouter/free", temperature: 0.4, messages: [
+            for await (const chunk of streamOpenRouter({ model: "openrouter/free", temperature: 0.4, maxTokens: 2500, messages: [
               { role: "system", content: "Synthesize ONLY from the provided findings. Keep [n] citations. Never add facts not present." },
               { role: "user", content: `Question: ${query}\n\nFindings:\n${r.findings.join("\n")}` },
             ] })) out += chunk;
@@ -175,8 +175,8 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
       const code = body.path ? (() => { try { return readFile(user.id, str(body.path, 300)); } catch { return ""; } })() : str(body.code, 20000);
       if (hasAIKey()) {
         let out = "";
-        for await (const c of streamOpenRouter({ model: routeModel("coding", "medium", getSettings(user.id).defaultModel), temperature: 0.4, messages: [
-          { role: "system", content: "You are the NEXORA Coding Agent. Give precise, runnable help. Show diffs as code blocks." },
+        for await (const c of streamOpenRouter({ model: routeModel("coding", "medium", getSettings(user.id).defaultModel), temperature: 0.4, maxTokens: 8000, messages: [
+          { role: "system", content: "You are the NEXORA Coding Agent, a senior engineer. Give complete, runnable code — never fragments or placeholders when full code is asked. Label each file in its code fence (```tsx:path/to/file.tsx), include imports and error/loading states, explain key decisions briefly, and end with how to run/verify. Show diffs as code blocks when editing." },
           { role: "user", content: `${prompt}\n\nFile: ${body.path || "(none)"}\n\`\`\`\n${code.slice(0, 12000)}\n\`\`\`` },
         ] })) out += c;
         return json({ answer: out, mode: "ai" });
@@ -210,7 +210,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
         const q = str(body.question, 1000);
         if (hasAIKey() && doc.text) {
           let out = "";
-          for await (const c of streamOpenRouter({ model: "openrouter/free", temperature: 0.3, messages: [
+          for await (const c of streamOpenRouter({ model: "openrouter/free", temperature: 0.3, maxTokens: 2500, messages: [
             { role: "system", content: "Answer ONLY from the document. If it is not in the document, say so plainly." },
             { role: "user", content: `Document "${doc.name}":\n${doc.text.slice(0, 24000)}\n\nQuestion: ${q}` },
           ] })) out += c;
@@ -236,7 +236,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
           prompt: "Improve this prompt for an AI model: return the improved prompt, then explain the changes briefly.",
           script: "Write a short-form video script with hook, scenes and CTA.",
         };
-        for await (const c of streamOpenRouter({ model: "openrouter/free", temperature: 0.8, messages: [
+        for await (const c of streamOpenRouter({ model: "openrouter/free", temperature: 0.8, maxTokens: 4000, messages: [
           { role: "system", content: sys[tool] || sys.draft }, { role: "user", content: prompt },
         ] })) content += c;
       } else {
@@ -324,8 +324,9 @@ async function authRoutes(req: Request, route: string): Promise<Response> {
     }
     if (route === "auth/login") {
       const user = await login(str(body.email, 160), str(body.password, 200));
-      const token = await createSession(user.id);
-      return json({ user: publicUser(user) }, 200, { "Set-Cookie": sessionCookie(token) });
+      const remember = body.remember !== false;
+      const token = await createSession(user.id, "Web session", remember ? 30 : 1);
+      return json({ user: publicUser(user) }, 200, { "Set-Cookie": sessionCookie(token, remember) });
     }
     if (route === "auth/guest") {
       const user = await guestUser();
@@ -413,7 +414,7 @@ async function chatStream(user: User, body: Record<string, unknown>): Promise<Re
             ? db.documents.filter((d) => d.userId === user.id && (body.documentIds as string[]).includes(d.id)).map((d) => `Document "${d.name}":\n${d.text.slice(0, 12000)}`).join("\n\n")
             : "";
           for await (const chunk of streamOpenRouter({
-            model, temperature: settings.temperature,
+            model, temperature: settings.temperature, maxTokens: maxTokensFor(cls.intent, cls.complexity),
             messages: [
               { role: "system", content: systemPrompt({ name: user.name, memories, intent: cls.intent, language: cls.language }) },
               ...history,

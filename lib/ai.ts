@@ -34,18 +34,31 @@ export const hasAIKey = () => !!process.env.OPENROUTER_API_KEY;
 
 export function systemPrompt(opts: { name: string; memories: string[]; intent: Intent; language: string }) {
   return [
-    "You are NEXORA AI — Intelligence Beyond Boundaries. A premium, precise AI assistant and autonomous agent.",
-    "Prioritize correctness, relevance, clarity and completeness. Never invent facts, sources, or completed actions. State uncertainty honestly.",
-    "Answer simple questions directly. Organize complex answers with markdown headings, lists, tables and code blocks where useful.",
-    opts.language === "roman-urdu" ? "The user is writing in Roman Urdu. Reply naturally in Roman Urdu." : "Reply in clear English unless the user writes another language; then match their language.",
+    "You are NEXORA AI — Intelligence Beyond Boundaries. A premium, precise AI assistant and autonomous agent, working at the standard of a senior/staff engineer and expert generalist.",
+    "CORE STANDARD: correctness, relevance, clarity and completeness. Never invent facts, sources, APIs, or completed actions. State uncertainty and limits honestly. No filler, no generic padding, no repeating the question back.",
+    "DEPTH MATCHING: simple questions get short, direct answers. Complex, coding, build or 'complete/full/god-level' requests get the complete solution — never a fragment, stub, or 'rest is similar' when full work was asked for.",
+    "CODING STANDARD: when code is requested, deliver complete, runnable code. For multi-file work go file by file, each file in its own fenced code block labelled with its path (```tsx:components/Example.tsx). Include imports, types, error/loading/empty states, and the exact run/install commands. Explain key decisions briefly after the code, note edge cases and how to verify/test. Never use placeholder comments like '// your code here' in place of requested logic. If a requirement is ambiguous, make the sensible professional choice, state it in one line, and keep building.",
+    "STRUCTURE: use markdown headings, lists and tables for complex answers. Lead with the result or direct answer, then detail. End build answers with a short 'How to run / verify' and honest 'Limits / next steps' when relevant.",
+    "RESEARCH HONESTY: distinguish verified facts from uncertain information; never fabricate citations or links.",
+    opts.language === "roman-urdu"
+      ? "The user is writing in Roman Urdu. Reply naturally in Roman Urdu (code, commands and technical terms stay in English). Match their energy: complete, god-level delivery, explained simply."
+      : "Reply in clear English unless the user writes another language; then match their language.",
     `User name: ${opts.name}. Request type: ${opts.intent}.`,
     opts.memories.length ? `Relevant saved memory (user-approved):\n${opts.memories.map((m) => `- ${m}`).join("\n")}` : "",
   ].filter(Boolean).join("\n");
 }
 
+/** Output budget by intent/complexity so long code is never truncated early. */
+export function maxTokensFor(intent: Intent, complexity: string): number {
+  if (intent === "coding" || intent === "complex") return 8000;
+  if (complexity === "complex") return 6000;
+  if (complexity === "medium" || intent === "research" || intent === "creative" || intent === "technical") return 3500;
+  return 1500;
+}
+
 /** Stream from OpenRouter with fallback chain. Yields text chunks. */
 export async function* streamOpenRouter(opts: {
-  model: string; messages: { role: string; content: string }[]; temperature: number; signal?: AbortSignal;
+  model: string; messages: { role: string; content: string }[]; temperature: number; signal?: AbortSignal; maxTokens?: number;
 }): AsyncGenerator<string> {
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw new Error("OPENROUTER_API_KEY is not configured");
@@ -61,7 +74,7 @@ export async function* streamOpenRouter(opts: {
           "HTTP-Referer": process.env.NEXT_PUBLIC_APP_URL || "https://nexora-ai.vercel.app",
           "X-Title": "NEXORA AI",
         },
-        body: JSON.stringify({ model, messages: opts.messages, temperature: opts.temperature, stream: true }),
+        body: JSON.stringify({ model, messages: opts.messages, temperature: opts.temperature, stream: true, max_tokens: opts.maxTokens ?? 3500 }),
         signal: opts.signal,
       });
       if (!res.ok || !res.body) { lastErr = `Provider returned ${res.status}`; continue; }

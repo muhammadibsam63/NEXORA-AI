@@ -6,7 +6,11 @@ import { api, type View } from "@/lib/client";
 import { Emblem, Markdown, useToast } from "./ui";
 import { Composer, type Attachment } from "./composer";
 
-export interface ChatMsg { id: string; role: string; content: string; meta?: Record<string, unknown>; feedback?: string; }
+export interface ChatMsg { id: string; role: string; content: string; meta?: Record<string, unknown>; feedback?: string; createdAt?: string; }
+
+const fmtTime = (iso?: string) => iso
+  ? new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+  : "";
 
 const QUICK = [
   { n: "01", view: "browser" as View, icon: Globe, color: "#20D6A0", bg: "rgba(32,214,160,.12)", glow: "rgba(32,214,160,.25)", title: "Browser Agent", desc: "Drive a real Chromium — navigate, click, extract, screenshot." },
@@ -117,8 +121,8 @@ export function Chat(props: {
   const send = useCallback(async (text: string, atts: Attachment[] = attachments) => {
     if (busy) return;
     setBusy(true); setStatus("Classifying request…"); setMeta(null);
-    const userMsg: ChatMsg = { id: `u-${Date.now()}`, role: "user", content: text };
-    const asstMsg: ChatMsg = { id: `a-${Date.now()}`, role: "assistant", content: "" };
+    const userMsg: ChatMsg = { id: `u-${Date.now()}`, role: "user", content: text, createdAt: new Date().toISOString() };
+    const asstMsg: ChatMsg = { id: `a-${Date.now()}`, role: "assistant", content: "", createdAt: new Date().toISOString() };
     setMessages((m) => [...m, userMsg, asstMsg]);
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -222,15 +226,16 @@ export function Chat(props: {
           )}
           {messages.map((m) => (
             <div key={m.id} className={`msg ${m.role}`}>
-              <div className="who">{m.role === "user" ? props.userName.slice(0, 1).toUpperCase() : <Emblem size={32} />}</div>
+              {m.role === "assistant" && <div className="who" aria-hidden><Emblem size={32} /></div>}
               <div className="msg-body">
                 <div className="msg-name">
                   {m.role === "user" ? "YOU" : "NEXORA AI"}
+                  {m.createdAt && <time className="msg-time">{fmtTime(m.createdAt)}</time>}
                   {m.role === "assistant" && m.meta?.intent ? <span className="chip" style={{ fontSize: 10.5, padding: "2px 8px" }}>{String(m.meta.intent)} · {String(m.meta.mode || "")}</span> : null}
                 </div>
                 {m.role === "user"
-                  ? <div className="msg-content"><Markdown text={m.content} /></div>
-                  : m.content ? <Markdown text={m.content} /> : <span className="typing" aria-label="NEXORA is thinking"><span /><span /><span /></span>}
+                  ? <div className="msg-content user-bubble"><Markdown text={m.content} /></div>
+                  : m.content ? <div className="msg-content ai-body"><Markdown text={m.content} /></div> : <span className="typing" aria-label="NEXORA is thinking"><span /><span /><span /></span>}
                 {m.content && (
                   <div className="msg-actions">
                     <button onClick={() => { navigator.clipboard?.writeText(m.content); setCopied(m.id); setTimeout(() => setCopied(""), 1500); }}>

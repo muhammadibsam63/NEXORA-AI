@@ -3,6 +3,7 @@
  * Usage: BASE_URL=http://localhost:3417 npm test
  */
 import { detectBlock, searchUrl, normalizeEngine, otherEngine } from "../lib/search-utils.mjs";
+import { parseFence, detectLanguage } from "../lib/code-utils.mjs";
 
 const BASE = process.env.BASE_URL || "http://localhost:3417";
 let pass = 0, fail = 0;
@@ -37,6 +38,39 @@ check("DDG 418 error page detected as blocked", !!detectBlock(
 check("captcha/unusual-traffic detected", !!detectBlock("https://www.google.com/sorry/index", "Sorry", "Our systems have detected unusual traffic from your computer network."));
 check("real Bing results not flagged", detectBlock("https://www.bing.com/search?q=Karachi+weather", "Karachi weather - Search", "Karachi, Sindh weather forecast: 31°C sunny. Humidity 62%.") === null);
 check("normal content page not flagged", detectBlock("https://example.com/about", "About us", "We build tools for Karachi students and teachers.") === null);
+
+// unit: code fence language labels + auto-detection (round 2)
+for (const [info, code, want] of [
+  ["js", "const x = 1;", "JavaScript"], ["ts", "const x: number = 1;", "TypeScript"],
+  ["python", "print(1)", "Python"], ["html", "<div>hi</div>", "HTML"],
+  ["css", ".a { color: red; }", "CSS"], ["bash", "npm run dev", "Bash"],
+  ["json", '{"a":1}', "JSON"],
+  ["tsx:components/App.tsx", "export default function App() { return <div className=\"x\" />; }", "components/App.tsx"],
+  ["", "def add(a, b):\n    return a + b", "Python"],
+  ["", "const add = (a, b) => a + b;", "JavaScript"],
+  ["", '{"name":"nexora"}', "JSON"],
+  ["", "<html><body>hi</body></html>", "HTML"],
+  ["", ".card { display: flex; gap: 8px; }", "CSS"],
+  ["", "npm install && npm run build", "Bash"],
+  ["", "just some plain words here", "Code"],
+]) check(`code label ${info || "(auto)"} -> ${want}`, parseFence(info, code).label === want, JSON.stringify(parseFence(info, code)));
+check("detectLanguage tsx", detectLanguage("export const A = () => <div className=\"x\" />;") === "tsx");
+
+// routes: workspace-first, real auth pages, no 404s (round 2)
+async function page(path) {
+  const res = await fetch(`${BASE}${path}`);
+  return { status: res.status, text: await res.text() };
+}
+let pg = await page("/");
+check("root route serves workspace shell (200, NEXORA)", pg.status === 200 && /NEXORA/.test(pg.text));
+pg = await page("/login");
+check("/login premium sign-in route", pg.status === 200 && /Sign In/.test(pg.text));
+pg = await page("/signup");
+check("/signup create-account route", pg.status === 200 && /Create Account/.test(pg.text));
+for (const p of ["/settings", "/projects", "/library", "/browser", "/research", "/coding", "/chat", "/creative", "/documents"]) {
+  pg = await page(p);
+  check(`route ${p} 200`, pg.status === 200, `status=${pg.status}`);
+}
 
 const email = `test-${Date.now()}@nexora.local`;
 
@@ -174,6 +208,26 @@ r = await req("auth/guest", { body: {} });
 check("guest workspace", r.status === 200 && r.data.user?.guest === true);
 r = await req(`conversations/${convId}`);
 check("cross-user access blocked (404)", r.status === 404);
+r = await req("projects");
+check("guest cannot see account projects", Array.isArray(r.data.items) && r.data.items.length === 0);
+r = await req("memories");
+check("guest cannot see account memory", Array.isArray(r.data.items) && r.data.items.length === 0);
+cookie = "";
+r = await req("auth/login", { body: { email, password: "wrong-password" } });
+check("wrong password rejected", r.status === 400);
+r = await req("auth/register", { body: { name: "Bad", email: "not-an-email", password: "secret6" } });
+check("invalid email rejected", r.status === 400);
+r = await req("auth/register", { body: { name: "Short", email: `short-${Date.now()}@nexora.local`, password: "123" } });
+check("short password rejected", r.status === 400);
+// remember-me off → browser-session cookie (no Max-Age); on → 30 days
+{
+  const res = await fetch(`${BASE}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password: "secret6", remember: false }) });
+  const sc = res.headers.get("set-cookie") || "";
+  check("remember-me off = session cookie", res.status === 200 && !/Max-Age/i.test(sc), sc.slice(0, 80));
+  const res2 = await fetch(`${BASE}/api/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password: "secret6", remember: true }) });
+  const sc2 = res2.headers.get("set-cookie") || "";
+  check("remember-me on = 30-day cookie", res2.status === 200 && /Max-Age=2592000/.test(sc2), sc2.slice(0, 80));
+}
 cookie = cookie1;
 r = await req("auth/logout", { body: {} });
 check("logout", r.status === 200);

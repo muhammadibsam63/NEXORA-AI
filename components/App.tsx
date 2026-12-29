@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Home as HomeIcon, Plus, Search, MessageSquare, Globe, Telescope, Code2, Palette as PaletteIcon, FileSearch,
   FolderKanban, Library as LibraryIcon, ListTodo, Plug, Activity as ActivityIcon, Settings as SettingsIcon,
-  PanelLeft, Bell, ChevronDown, LogOut, Brain, Trash2, Sparkles, ShieldCheck, Zap, X,
+  PanelLeft, Bell, ChevronDown, LogOut, Brain, Trash2, X, LogIn, UserPlus,
 } from "lucide-react";
 import { api, fmtDate, type UserInfo, type View } from "@/lib/client";
 import { Emblem, ToastProvider, useToast, Spinner } from "./ui";
@@ -12,6 +12,7 @@ import { BrowserAgent } from "./browser";
 import { Research, Documents, Coding, Creative } from "./studios";
 import { Projects, Library, Tasks, Activity, MemoryView, Integrations, Settings } from "./workspace";
 import type { Attachment } from "./composer";
+import { AuthPage } from "./auth";
 
 const NAV: { group: string; items: { view: View; label: string; icon: React.ElementType; kbd?: string }[] }[] = [
   { group: "HOME", items: [
@@ -45,95 +46,19 @@ const VIEW_LABEL: Record<View, string> = {
   tasks: "Recent Tasks", integrations: "Integrations", activity: "Activity", settings: "Settings", memory: "Memory",
 };
 
-function AuthScreen({ onAuth, aiConfigured }: { onAuth: (u: UserInfo) => void; aiConfigured: boolean }) {
-  const [mode, setMode] = useState<"login" | "register">("register");
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState("");
-  const toast = useToast();
-  const submit = async () => {
-    setBusy(mode);
-    try {
-      const r = await api<{ user: UserInfo }>(`auth/${mode}`, { body: { name, email, password } });
-      toast(mode === "register" ? `Welcome to NEXORA, ${r.user.name.split(" ")[0]}` : `Welcome back, ${r.user.name.split(" ")[0]}`);
-      onAuth(r.user);
-    } catch (e) { toast((e as Error).message, "error"); }
-    setBusy("");
-  };
-  const guest = async () => {
-    setBusy("guest");
-    try { const r = await api<{ user: UserInfo }>("auth/guest", { body: {} }); toast("Guest workspace ready"); onAuth(r.user); }
-    catch (e) { toast((e as Error).message, "error"); }
-    setBusy("");
-  };
-  return (
-    <div className="auth-wrap">
-      <section className="auth-hero">
-        <div className="ambient" aria-hidden />
-        <div style={{ position: "relative" }}>
-          <Emblem size={76} animated />
-          <h1 style={{ fontSize: 44, fontWeight: 850, letterSpacing: "-.02em", marginTop: 26, lineHeight: 1.1 }}>
-            NEXORA <span style={{ background: "var(--gradient)", WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" }}>AI</span>
-          </h1>
-          <p style={{ color: "var(--text-secondary)", fontSize: 17, marginTop: 12, lineHeight: 1.6, maxWidth: 480 }}>
-            Intelligence Beyond Boundaries. One platform — conversation, browser automation, research, coding, documents and creative work. Real task execution.
-          </p>
-          {[
-            { icon: Globe, t: "Autonomous Browser Agent", d: "Real Chromium with plans, screenshots and approval gates." },
-            { icon: Telescope, t: "Deep Research", d: "Live sources, cited findings, honest limitations." },
-            { icon: ShieldCheck, t: "Secure by design", d: "Keys stay server-side. Consequential actions need your approval." },
-            { icon: Zap, t: aiConfigured ? "Full AI mode active" : "Works before any API key", d: aiConfigured ? "OpenRouter models power chat and studios." : "Tools run for real in Basic mode; AI chat unlocks with one key." },
-          ].map((f) => (
-            <div key={f.t} className="auth-feat">
-              <span className="ic"><f.icon size={19} /></span>
-              <div><b style={{ fontSize: 15 }}>{f.t}</b><p style={{ color: "var(--text-secondary)", fontSize: 13.5, marginTop: 3, lineHeight: 1.55 }}>{f.d}</p></div>
-            </div>
-          ))}
-        </div>
-      </section>
-      <section className="auth-form">
-        <div className="auth-card">
-          <div style={{ display: "flex", alignItems: "center", gap: 11, marginBottom: 26 }}>
-            <Emblem size={42} />
-            <div><div className="brand-name">NEXORA <span>AI</span></div><div className="brand-tag">BEYOND BOUNDARIES</div></div>
-          </div>
-          <h2 style={{ fontSize: 25, fontWeight: 800 }}>{mode === "register" ? "Create your workspace" : "Welcome back"}</h2>
-          <p style={{ color: "var(--text-secondary)", fontSize: 14, margin: "8px 0 24px" }}>
-            {mode === "register" ? "Your conversations, memory, projects and agent tasks — private to you." : "Sign in to your intelligent workspace."}
-          </p>
-          <div className="seg" style={{ marginBottom: 20, width: "100%" }} role="tablist" aria-label="Auth mode">
-            <button className={mode === "register" ? "on" : ""} style={{ flex: 1 }} onClick={() => setMode("register")}>Create account</button>
-            <button className={mode === "login" ? "on" : ""} style={{ flex: 1 }} onClick={() => setMode("login")}>Sign in</button>
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            {mode === "register" && (
-              <div><label className="field" htmlFor="an">Your name</label>
-              <input id="an" className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Muhammad" autoComplete="name" /></div>
-            )}
-            <div><label className="field" htmlFor="ae">Email</label>
-            <input id="ae" className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" /></div>
-            <div><label className="field" htmlFor="ap">Password</label>
-            <input id="ap" className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Minimum 6 characters" autoComplete={mode === "register" ? "new-password" : "current-password"}
-              onKeyDown={(e) => { if (e.key === "Enter") submit(); }} /></div>
-            <button className="btn btn-primary" style={{ justifyContent: "center", padding: 13 }} onClick={submit} disabled={!!busy}>
-              {busy === mode ? <Spinner /> : null} {mode === "register" ? "Create workspace" : "Sign in"}
-            </button>
-            <div style={{ display: "flex", alignItems: "center", gap: 12, color: "var(--text-muted)", fontSize: 12 }}>
-              <span style={{ flex: 1, borderTop: "1px solid var(--border)" }} />OR<span style={{ flex: 1, borderTop: "1px solid var(--border)" }} />
-            </div>
-            <button className="btn btn-ghost" style={{ justifyContent: "center", padding: 13 }} onClick={guest} disabled={!!busy}>
-              {busy === "guest" ? <Spinner /> : <Sparkles size={16} color="var(--emerald)" />} Explore as guest — instant workspace
-            </button>
-            <p style={{ fontSize: 12, color: "var(--text-muted)", textAlign: "center", lineHeight: 1.6 }}>
-              Passwords are scrypt-hashed. Guest workspaces are private to this browser session.
-            </p>
-          </div>
-        </div>
-      </section>
-    </div>
-  );
+export const VIEW_ROUTES: Record<View, string> = {
+  home: "/", chat: "/chat", browser: "/browser", research: "/research", coding: "/coding",
+  creative: "/creative", documents: "/documents", projects: "/projects", library: "/library",
+  tasks: "/tasks", integrations: "/integrations", activity: "/activity", settings: "/settings", memory: "/memory",
+};
+export type Route = View | "login" | "signup";
+export function routeFromPath(path: string): Route {
+  if (path === "/login") return "login";
+  if (path === "/signup") return "signup";
+  const found = (Object.entries(VIEW_ROUTES) as [View, string][]).find(([, p]) => p === path);
+  return found ? found[0] : "home";
 }
+const pathFor = (r: Route) => (r === "login" ? "/login" : r === "signup" ? "/signup" : VIEW_ROUTES[r]);
 
 function Palette({ close, go, openConv }: { close: () => void; go: (v: View) => void; openConv: (id: string) => void }) {
   const [q, setQ] = useState("");
@@ -188,11 +113,12 @@ function Palette({ close, go, openConv }: { close: () => void; go: (v: View) => 
   );
 }
 
-function Shell() {
+function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [aiConfigured, setAiConfigured] = useState(false);
-  const [view, setView] = useState<View>("home");
+  const [route, setRoute] = useState<Route>(initialRoute);
+  const view: View = route === "login" || route === "signup" ? "home" : route;
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -204,6 +130,8 @@ function Shell() {
   const [recent, setRecent] = useState<{ id: string; title: string; updatedAt: string }[]>([]);
   const [notif, setNotif] = useState<{ id: string; text: string; at: string }[] | null>(null);
   const [userMenu, setUserMenu] = useState(false);
+  const [profileMenu, setProfileMenu] = useState(false);
+  const booted = useRef(false);
   const [browserStatus, setBrowserStatus] = useState("idle");
   const toast = useToast();
 
@@ -212,14 +140,31 @@ function Shell() {
   }, []);
 
   useEffect(() => {
-    api<{ user: UserInfo | null; aiConfigured: boolean }>("auth/me")
-      .then((r) => { setUser(r.user); setAiConfigured(r.aiConfigured); if (r.user) refreshRecent(); })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    if (booted.current) return;
+    booted.current = true;
+    (async () => {
+      try {
+        const r = await api<{ user: UserInfo | null; aiConfigured: boolean }>("auth/me");
+        setAiConfigured(r.aiConfigured);
+        if (r.user) { setUser(r.user); refreshRecent(); }
+        else if (initialRoute !== "login" && initialRoute !== "signup") {
+          // Guest-first: workspace opens immediately, no auth wall.
+          const g = await api<{ user: UserInfo }>("auth/guest", { body: {} });
+          setUser(g.user); refreshRecent();
+        }
+      } catch { /* health/auth unreachable — loading screen clears below */ }
+      setLoading(false);
+    })();
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
     const saved = localStorage.getItem("nexora-sidebar");
     if (saved === "collapsed") setCollapsed(true);
   }, [refreshRecent]);
+
+  useEffect(() => {
+    const onPop = () => setRoute(routeFromPath(window.location.pathname));
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -237,7 +182,13 @@ function Shell() {
       .catch(() => {});
   }, [user, view]);
 
-  const go = (v: View) => { setView(v); setMobileOpen(false); };
+  const navigate = (r: Route) => {
+    setRoute(r); setMobileOpen(false); setUserMenu(false); setProfileMenu(false);
+    const p = pathFor(r);
+    if (window.location.pathname !== p) window.history.pushState(null, "", p);
+  };
+  const go = (v: View) => navigate(v);
+  const goAuth = (m: "login" | "signup") => navigate(m);
   const newChat = () => { setConvId(null); setSeed(null); setChatKey((k) => k + 1); go("chat"); };
   const openConv = (id: string) => { setConvId(id); setSeed(null); setChatKey((k) => k + 1); go("chat"); };
   const askFromHome = (text: string, attachments: Attachment[]) => {
@@ -245,8 +196,11 @@ function Shell() {
   };
   const logout = async () => {
     await api("auth/logout", { body: {} }).catch(() => {});
-    setUser(null); setRecent([]); setView("home"); toast("Signed out");
+    setUser(null); setRecent([]); setConvId(null);
+    toast(user?.guest ? "Guest session ended" : "Signed out");
+    navigate("login");
   };
+  const onAuth = (u: UserInfo) => { setUser(u); setConvId(null); setChatKey((k) => k + 1); refreshRecent(); navigate("home"); };
 
   if (loading) return (
     <div style={{ height: "100dvh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 18 }}>
@@ -254,7 +208,15 @@ function Shell() {
       <p style={{ color: "var(--text-muted)", fontSize: 13, letterSpacing: ".14em" }}>NEXORA AI</p>
     </div>
   );
-  if (!user) return <AuthScreen aiConfigured={aiConfigured} onAuth={(u) => { setUser(u); refreshRecent(); }} />;
+  if (route === "login" || route === "signup" || !user) {
+    return <AuthPage mode={route === "signup" ? "signup" : "login"} aiConfigured={aiConfigured}
+      onAuth={onAuth} goAuth={goAuth}
+      goWorkspace={async () => {
+        if (user) { navigate("home"); return; }
+        try { const g = await api<{ user: UserInfo }>("auth/guest", { body: {} }); onAuth(g.user); }
+        catch (e) { toast((e as Error).message, "error"); }
+      }} />;
+  }
 
   return (
     <div className="shell">
@@ -314,7 +276,11 @@ function Shell() {
               <button onClick={() => { setUserMenu(false); go("settings"); }}><SettingsIcon size={15} /> Settings</button>
               <button onClick={() => { setUserMenu(false); go("memory"); }}><Brain size={15} /> Memory</button>
               <button onClick={() => { setUserMenu(false); go("integrations"); }}><Plug size={15} /> Integrations</button>
-              <button onClick={logout}><LogOut size={15} /> Sign out</button>
+              {user.guest && <>
+                <button onClick={() => goAuth("login")}><LogIn size={15} /> Sign in</button>
+                <button onClick={() => goAuth("signup")}><UserPlus size={15} /> Create account</button>
+              </>}
+              <button onClick={logout}><LogOut size={15} /> {user.guest ? "End guest session" : "Sign out"}</button>
             </div>
           )}
         </div>
@@ -325,6 +291,7 @@ function Shell() {
           <button className="icon-btn menu-btn" aria-label="Menu" onClick={() => setMobileOpen(true)}><PanelLeft size={18} /></button>
           <span className="crumb">Workspace / <b>{VIEW_LABEL[view]}</b></span>
           <div className="topbar-right">
+            {user.guest && <span className="status-pill guest-pill" title="You are exploring in an isolated guest workspace"><span className="dot warn" /> Guest Mode</span>}
             <span className="status-pill hide-m" title="AI provider status">
               <span className={`dot ${aiConfigured ? "on" : "warn"}`} /> {aiConfigured ? "AI connected" : "Basic mode"}
             </span>
@@ -351,7 +318,23 @@ function Shell() {
                 </div>
               )}
             </div>
-            <span className="avatar" style={{ width: 32, height: 32 }} title={user.name}>{user.name.slice(0, 1).toUpperCase()}</span>
+            <div style={{ position: "relative" }}>
+              <button className="avatar" style={{ width: 34, height: 34, cursor: "pointer" }} title={user.name}
+                aria-haspopup="menu" aria-expanded={profileMenu} aria-label="Profile menu"
+                onClick={() => setProfileMenu(!profileMenu)}>{user.name.slice(0, 1).toUpperCase()}</button>
+              {profileMenu && (
+                <div className="dropdown" style={{ top: "calc(100% + 8px)", right: 0, width: 240 }} role="menu">
+                  <div className="dd-head">{user.guest ? "GUEST WORKSPACE" : user.email.toUpperCase()}</div>
+                  {user.guest && <>
+                    <button onClick={() => goAuth("login")}><LogIn size={15} /> Sign in</button>
+                    <button onClick={() => goAuth("signup")}><UserPlus size={15} /> Create account</button>
+                  </>}
+                  <button onClick={() => go("settings")}><SettingsIcon size={15} /> Settings</button>
+                  <button onClick={() => go("memory")}><Brain size={15} /> Memory</button>
+                  <button onClick={logout}><LogOut size={15} /> {user.guest ? "End guest session" : "Sign out"}</button>
+                </div>
+              )}
+            </div>
           </div>
         </header>
 
@@ -396,6 +379,6 @@ function Shell() {
   );
 }
 
-export default function App() {
-  return <ToastProvider><Shell /></ToastProvider>;
+export default function App({ initialRoute = "home" }: { initialRoute?: Route }) {
+  return <ToastProvider><Shell initialRoute={initialRoute} /></ToastProvider>;
 }
