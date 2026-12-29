@@ -2,7 +2,7 @@
 
 export type View = "home" | "chat" | "browser" | "research" | "coding" | "creative" | "documents" | "projects" | "library" | "tasks" | "integrations" | "activity" | "settings" | "memory";
 
-export interface UserInfo { id: string; name: string; email: string; guest: boolean; createdAt: string; }
+export interface UserInfo { id: string; name: string; email: string; guest: boolean; emailVerified?: boolean; createdAt: string; }
 
 export async function api<T = Record<string, unknown>>(path: string, opts: { method?: string; body?: unknown; form?: FormData } = {}): Promise<T> {
   const res = await fetch(`/api/${path}`, {

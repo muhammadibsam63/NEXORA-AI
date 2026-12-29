@@ -1,0 +1,100 @@
+import dns from "node:dns/promises";
+import { loadDB, uid, now } from "./store";
+import { checkEmailShape, POPULAR } from "./email-check";
+
+/**
+ * Transactional email via Brevo (Round 4).
+ * Configured only when BREVO_API_KEY + EMAIL_FROM exist in server env.
+ * Without them every send returns an honest "not-configured" result —
+ * the UI says so plainly and no fake "email sent" is ever shown.
+ * Send logs NEVER contain the verification code or link token.
+ */
+
+export const emailConfigured = () => !!(process.env.BREVO_API_KEY && process.env.EMAIL_FROM);
+
+function sender(): { name: string; email: string } {
+  const raw = (process.env.EMAIL_FROM || "").trim();
+  const m = raw.match(/^(.*?)\s*<([^>]+)>$/);
+  if (m) return { name: m[1].replace(/^"|"$/g, "") || "NEXORA AI", email: m[2].trim() };
+  return { name: "NEXORA AI", email: raw };
+}
+
+export function logEmail(userId: string, to: string, kind: string, status: "sent" | "not-configured" | "failed", detail: string) {
+  const db = loadDB();
+  // Redaction guard: strip anything that looks like a 6-digit code or token.
+  const safe = detail.replace(/\b\d{6}\b/g, "[redacted]").slice(0, 200);
+  db.emailLogs.unshift({ id: uid(), userId, to, kind, status, detail: safe, at: now() });
+  db.emailLogs = db.emailLogs.slice(0, 200);
+}
+
+export async function sendVerificationEmail(opts: {
+  userId: string; to: string; name: string; code: string; link: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  if (!emailConfigured()) {
+    logEmail(opts.userId, opts.to, "verification", "not-configured", "Brevo not configured (BREVO_API_KEY/EMAIL_FROM missing)");
+    return { sent: false, reason: "not-configured" };
+  }
+  const html = `<!doctype html><html><body style="margin:0;background:#101113;font-family:Inter,Arial,sans-serif;color:#F5F7F6">
+  <div style="max-width:520px;margin:0 auto;padding:36px 24px">
+    <div style="font-size:20px;font-weight:800;letter-spacing:.04em">NEXORA <span style="color:#20D6A0">AI</span></div>
+    <p style="color:#A0A5AA;font-size:12px;letter-spacing:.18em;margin:4px 0 28px">INTELLIGENCE BEYOND BOUNDARIES</p>
+    <h1 style="font-size:24px;margin:0 0 12px">Verify your email</h1>
+    <p style="color:#C9CDD2;line-height:1.65;font-size:15px">Hi ${opts.name.replace(/[<>&]/g, "")}, use this code to verify your NEXORA AI account. It expires in 10 minutes.</p>
+    <div style="background:#191C20;border:1px solid rgba(255,255,255,.09);border-radius:16px;padding:22px;text-align:center;margin:24px 0">
+      <span style="font-size:34px;font-weight:800;letter-spacing:.35em;color:#20D6A0">${opts.code}</span>
+    </div>
+    <p style="color:#C9CDD2;line-height:1.65;font-size:15px">Or verify with one click:</p>
+    <p><a href="${opts.link}" style="display:inline-block;background:linear-gradient(125deg,#20D6A0,#31AFC0,#6955E8);color:#08110d;font-weight:700;text-decoration:none;padding:13px 26px;border-radius:12px">Verify my email</a></p>
+    <p style="color:#92949C;font-size:13px;line-height:1.6;margin-top:28px">If you did not create a NEXORA AI account, ignore this email. Never share this code with anyone.</p>
+  </div></body></html>`;
+  try {
+    const res = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: { "api-key": process.env.BREVO_API_KEY!, "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        sender: sender(),
+        to: [{ email: opts.to, name: opts.name }],
+        subject: "Verify your NEXORA AI email",
+        htmlContent: html,
+        textContent: `Hi ${opts.name}, your NEXORA AI verification code is ${opts.code}. It expires in 10 minutes. Or verify here: ${opts.link}`,
+      }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      logEmail(opts.userId, opts.to, "verification", "failed", `Brevo responded ${res.status}`);
+      return { sent: false, reason: `provider-${res.status}` };
+    }
+    logEmail(opts.userId, opts.to, "verification", "sent", "Verification email accepted by Brevo");
+    return { sent: true };
+  } catch (e) {
+    logEmail(opts.userId, opts.to, "verification", "failed", `Send error: ${(e as Error).message}`);
+    return { sent: false, reason: "send-error" };
+  }
+}
+
+/* ---------------- fake / disposable email defence ---------------- */
+export { checkEmailShape };
+
+/**
+ * Full signup check: shape + MX lookup. A domain with no mail servers is
+ * rejected; a DNS timeout never blocks a legitimate signup.
+ */
+export async function validateSignupEmail(email: string): Promise<{ ok: boolean; error?: string; suggestion?: string }> {
+  const shape = checkEmailShape(email);
+  if (!shape.ok) return shape;
+  const domain = email.trim().toLowerCase().split("@")[1];
+  if (POPULAR.includes(domain)) return { ok: true };
+  try {
+    const mx = await Promise.race([
+      dns.resolveMx(domain),
+      new Promise<never>((_, rej) => setTimeout(() => rej(new Error("dns-timeout")), 3500)),
+    ]);
+    if (!mx.length) return { ok: false, error: "This email domain cannot receive email. Check the address and try again." };
+    return { ok: true };
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOTFOUND" || code === "ENODATA")
+      return { ok: false, error: "This email domain cannot receive email. Check the address and try again." };
+    return { ok: true }; // timeout / resolver hiccup — do not block real users
+  }
+}

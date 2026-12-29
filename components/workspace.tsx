@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { FolderKanban, Library as LibraryIcon, ListTodo, Activity as ActivityIcon, Brain, Plug, Settings as SettingsIcon, Plus, Trash2, Pencil, Download, Search, CheckCircle2, XCircle, Clock, AlertTriangle, ShieldCheck, User, Palette, Bot, Globe, KeyRound } from "lucide-react";
 import { api, download, fmtDate, type UserInfo } from "@/lib/client";
+import { VerifiedBadge } from "./verify";
 import { PageHead, Markdown, Spinner, Empty, Modal, useToast } from "./ui";
 
 /* ---------------- Projects ---------------- */
@@ -357,7 +358,7 @@ export function Settings({ user, aiConfigured, go, onUser }: { user: UserInfo; a
             <h2 style={{ fontSize: 17, fontWeight: 800, marginBottom: 16 }}>Profile</h2>
             <div style={{ display: "flex", gap: 15, alignItems: "center", marginBottom: 20 }}>
               <span className="avatar" style={{ width: 54, height: 54, fontSize: 20, borderRadius: 16 }}>{user.name.slice(0, 1).toUpperCase()}</span>
-              <div><b style={{ fontSize: 16 }}>{user.name}</b><p style={{ color: "var(--text-muted)", fontSize: 13 }}>{user.email}{user.guest ? " · Guest workspace" : ""}</p></div>
+              <div><b style={{ fontSize: 16 }}>{user.name}</b> <VerifiedBadge verified={user.emailVerified} guest={user.guest} /><p style={{ color: "var(--text-muted)", fontSize: 13 }}>{user.email}{user.guest ? " · Guest workspace" : user.emailVerified ? " · Email verified" : " · Email not verified — use the banner above to verify"}</p></div>
             </div>
             <label className="field" htmlFor="dn">Display name</label>
             <div style={{ display: "flex", gap: 9, maxWidth: 440 }}>

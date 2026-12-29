@@ -49,7 +49,7 @@ export async function register(name: string, email: string, password: string) {
   const db = loadDB();
   if (db.users.some((u) => u.email === email && !u.guest)) throw new Error("An account with this email already exists. Sign in instead.");
   const { hash, salt } = hashPassword(password);
-  const user: User = { id: uid(), name: name.trim(), email, passHash: hash, salt, createdAt: now() };
+  const user: User = { id: uid(), name: name.trim(), email, passHash: hash, salt, emailVerified: false, createdAt: now() };
   await mutate((d) => { d.users.push(user); logActivity(user.id, "auth", "Account created"); });
   return user;
 }
@@ -68,7 +68,7 @@ export async function guestUser() {
   return user;
 }
 
-export const publicUser = (u: User) => ({ id: u.id, name: u.name, email: u.email, guest: !!u.guest, createdAt: u.createdAt });
+export const publicUser = (u: User) => ({ id: u.id, name: u.name, email: u.email, guest: !!u.guest, emailVerified: !!u.emailVerified, createdAt: u.createdAt });
 
 // Simple per-IP rate limiter (in-memory; resets per instance — documented).
 const buckets = new Map<string, { n: number; reset: number }>();

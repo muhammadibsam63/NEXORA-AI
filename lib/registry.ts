@@ -56,8 +56,8 @@ export const INTEGRATIONS: IntegrationDef[] = [
   { name: "Web Search (DuckDuckGo + Bing fallback)", env: "—", purpose: "Deep Research source discovery", free: "Free, no key", status: () => "Configured" },
   { name: "Document parsing (PDF/DOCX/XLSX)", env: "—", purpose: "Document Intelligence extraction", free: "Free (open source)", status: () => "Configured" },
   { name: "Image generation", env: "IMAGE_PROVIDER_API_KEY", purpose: "Creative Studio image generation", free: "Provider-dependent", status: () => process.env.IMAGE_PROVIDER_API_KEY ? "Configured" : "Pending" },
-  { name: "Email / notifications", env: "—", purpose: "Not needed for the current phase", free: "—", status: () => "Not required" },
-  { name: "Cloud database (multi-instance)", env: "DATABASE_URL", purpose: "Durable shared persistence on serverless (local store is durable on desktop)", free: "Free tiers available", status: () => process.env.DATABASE_URL ? "Configured" : "Pending" },
+  { name: "Email verification (Brevo)", env: "BREVO_API_KEY + EMAIL_FROM", purpose: "6-digit code + verify link on signup, verified badge", free: "Free tier (300 emails/day)", status: () => (process.env.BREVO_API_KEY && process.env.EMAIL_FROM) ? "Configured" : "Pending" },
+  { name: "Cloud database (MongoDB Atlas)", env: "MONGODB_URI", purpose: "Durable accounts, chat history and data across serverless instances (local store is durable on desktop)", free: "Free M0 cluster", status: () => process.env.MONGODB_URI ? "Configured" : "Pending" },
 ];
 
 export const providerConfigured = (id: string) => {

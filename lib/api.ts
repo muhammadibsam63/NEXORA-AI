@@ -1,4 +1,6 @@
-import { loadDB, mutate, uid, now, logActivity, getSettings, type User } from "./store";
+import { loadDB, mutate, uid, now, logActivity, getSettings, ensureHydrated, dbMode, mongoConfigured, type User } from "./store";
+import { validateSignupEmail, emailConfigured } from "./email";
+import { issueVerification, verifyCode, verifyToken, verificationStatus } from "./verify";
 import { register, login, guestUser, createSession, sessionCookie, clearCookie, userFromRequest, publicUser, rateLimit } from "./auth";
 import { classify, routeModel, hasAIKey, streamOpenRouter, basicAnswer, languageAck, maxTokensFor } from "./ai";
 import { buildChatSystemPrompt, buildCodingAssistPrompt, buildResearchSynthesisPrompt, buildDocumentQaPrompt, buildCreativePrompt } from "./prompts";
@@ -25,8 +27,9 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
   const route = parts.join("/");
   const url = new URL(req.url);
   try {
+    await ensureHydrated();
     // ---------- public ----------
-    if (route === "health") return json({ ok: true, app: "NEXORA AI", aiConfigured: hasAIKey(), time: now() });
+    if (route === "health") return json({ ok: true, app: "NEXORA AI", aiConfigured: hasAIKey(), dbMode: dbMode(), emailConfigured: emailConfigured(), time: now() });
     if (route === "integrations" && method === "GET") {
       const u = userFromRequest(req);
       return json({ integrations: integrationList(), aiConfigured: hasAIKey(), models: MODELS, providers: PROVIDERS, tools: TOOLS, signedIn: !!u });
@@ -44,7 +47,10 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
       return chatStream(req, user, body);
     }
     if (route === "conversations" && method === "GET") {
-      return json({ conversations: db.conversations.filter((c) => c.userId === user.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ messages, ...c }) => ({ ...c, messageCount: messages.length, preview: messages[messages.length - 1]?.content.slice(0, 90) || "" })) });
+      const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+      const mine = db.conversations.filter((c) => c.userId === user.id)
+        .filter((c) => !q || c.title.toLowerCase().includes(q) || c.messages.some((m) => m.content.toLowerCase().includes(q)));
+      return json({ conversations: mine.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ messages, ...c }) => ({ ...c, messageCount: messages.length, preview: messages[messages.length - 1]?.content.slice(0, 90) || "" })) });
     }
     if (route === "conversations" && method === "POST") {
       const conv = { id: uid(), userId: user.id, title: str(body.title, 120) || "New conversation", messages: [], model: str(body.model, 120) || "openrouter/free", agent: str(body.agent, 40) || "auto", createdAt: now(), updatedAt: now() };
@@ -308,16 +314,49 @@ async function authRoutes(req: Request, route: string): Promise<Response> {
   const method = req.method;
   if (route === "auth/me" && method === "GET") {
     const u = userFromRequest(req);
-    return json({ user: u ? publicUser(u) : null, aiConfigured: hasAIKey() });
+    return json({ user: u ? publicUser(u) : null, aiConfigured: hasAIKey(), emailConfigured: emailConfigured(), dbMode: dbMode(),
+      verification: u && !u.guest ? verificationStatus(u) : null });
+  }
+  if (route === "auth/verify-status" && method === "GET") {
+    const u = userFromRequest(req);
+    if (!u || u.guest) return err("Sign in required.", 401);
+    return json(verificationStatus(u));
   }
   if (method !== "POST") return err("Method not allowed", 405);
   if (!rateLimit(req, "auth", 20)) return err("Too many attempts. Wait a minute.", 429);
   const body = await req.json().catch(() => ({}));
   try {
     if (route === "auth/register") {
-      const user = await register(str(body.name, 80), str(body.email, 160), str(body.password, 200));
+      const email = str(body.email, 160).trim().toLowerCase();
+      const check = await validateSignupEmail(email);
+      if (!check.ok) return err(check.error || "Enter a valid email address.");
+      const user = await register(str(body.name, 80), email, str(body.password, 200));
       const token = await createSession(user.id);
-      return json({ user: publicUser(user) }, 200, { "Set-Cookie": sessionCookie(token) });
+      const origin = process.env.NEXT_PUBLIC_APP_URL || new URL(req.url).origin;
+      const v = await issueVerification(user, origin, { force: true });
+      return json({ user: publicUser(user), verification: { sent: v.sent, emailConfigured: v.emailConfigured, expiresInSeconds: v.expiresInSeconds } },
+        200, { "Set-Cookie": sessionCookie(token) });
+    }
+    if (route === "auth/verify-code") {
+      const u = userFromRequest(req);
+      if (!u || u.guest) return err("Sign in required.", 401);
+      const r = await verifyCode(u, str(body.code, 12));
+      if (!r.ok) return json({ error: r.error, attemptsLeft: r.attemptsLeft, expired: !!r.expired }, 400);
+      return json({ ok: true, user: publicUser(loadDB().users.find((x) => x.id === u.id) || u) });
+    }
+    if (route === "auth/verify-token") {
+      const r = await verifyToken(str(body.token, 200));
+      if (!r.ok) return err(r.error || "Invalid verification link.");
+      return json({ ok: true, email: r.user?.email });
+    }
+    if (route === "auth/resend-verification") {
+      const u = userFromRequest(req);
+      if (!u || u.guest) return err("Sign in required.", 401);
+      if (u.emailVerified) return json({ ok: true, alreadyVerified: true });
+      const origin = process.env.NEXT_PUBLIC_APP_URL || new URL(req.url).origin;
+      const v = await issueVerification(u, origin);
+      if (v.cooldownSeconds) return json({ error: `Please wait ${v.cooldownSeconds}s before requesting another code.`, cooldownSeconds: v.cooldownSeconds }, 429);
+      return json({ ok: true, sent: v.sent, emailConfigured: v.emailConfigured, expiresInSeconds: v.expiresInSeconds });
     }
     if (route === "auth/login") {
       const user = await login(str(body.email, 160), str(body.password, 200));

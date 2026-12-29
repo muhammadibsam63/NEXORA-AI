@@ -3,17 +3,27 @@ import path from "node:path";
 import crypto from "node:crypto";
 
 /**
- * NEXORA persistence layer.
- * Local / desktop: durable atomic JSON store in .data/ (gitignored).
- * Vercel serverless: /tmp store — ephemeral per instance, documented honestly
- * in the UI and README. Swap this module for Postgres/Prisma in production
- * multi-instance deployments; every other module talks to this interface only.
+ * NEXORA persistence layer (Round 4).
+ *
+ * One interface, two backends:
+ *  - MongoDB Atlas when MONGODB_URI is set: durable, shared across serverless
+ *    instances. Collections: users, sessions, conversations (messages embedded
+ *    per conversation, as before), tasks, projects, library, memories,
+ *    research, documents, activity, settings, verifications, emailLogs.
+ *  - Atomic JSON file otherwise: durable on local/desktop (.data/), ephemeral
+ *    per-instance on Vercel (/tmp) — reported honestly via dbMode()/health.
+ *
+ * The in-memory DB is the working set; every mutate() writes through to the
+ * active backend. On Atlas, writes are per-collection upserts + deletes of
+ * removed ids (last-writer-wins per collection snapshot — right-sized for
+ * this app's scale; a per-document repository can replace this module later
+ * without touching callers).
  */
 
 export const uid = () => crypto.randomUUID();
 export const now = () => new Date().toISOString();
 
-export interface User { id: string; name: string; email: string; passHash: string; salt: string; guest?: boolean; createdAt: string; }
+export interface User { id: string; name: string; email: string; passHash: string; salt: string; guest?: boolean; emailVerified?: boolean; emailVerifiedAt?: string; createdAt: string; }
 export interface Session { id: string; userId: string; tokenHash: string; createdAt: string; expiresAt: string; label: string; }
 export interface Message { id: string; role: "user" | "assistant" | "system"; content: string; createdAt: string; meta?: Record<string, unknown>; feedback?: "up" | "down"; }
 export interface Conversation { id: string; userId: string; title: string; messages: Message[]; model: string; agent: string; language?: string; createdAt: string; updatedAt: string; }
@@ -26,14 +36,23 @@ export interface ResearchReport { id: string; userId: string; query: string; dep
 export interface DocRecord { id: string; userId: string; name: string; mime: string; size: number; kind: string; text: string; summary: string; table?: string[][]; meta: Record<string, unknown>; createdAt: string; }
 export interface Activity { id: string; userId: string; text: string; kind: string; at: string; }
 export interface Settings { userId: string; density: string; motion: string; accent: string; defaultModel: string; customModel: string; temperature: number; searchEngine: string; browserHeadless: boolean; memoryEnabled: boolean; displayName: string; language: string; }
+/** Email verification challenge. Only hashes are stored — never the code. */
+export interface Verification { id: string; userId: string; email: string; codeHash: string; tokenHash: string; expiresAt: string; attempts: number; lastSentAt: string; createdAt: string; consumedAt?: string; }
+/** Email send log. NEVER contains the verification code or link token. */
+export interface EmailLog { id: string; userId: string; to: string; kind: string; status: "sent" | "not-configured" | "failed"; detail: string; at: string; }
 
 export interface DB {
   users: User[]; sessions: Session[]; conversations: Conversation[]; tasks: AgentTask[];
   projects: Project[]; library: LibraryItem[]; memories: Memory[]; research: ResearchReport[];
   documents: DocRecord[]; activity: Activity[]; settings: Settings[];
+  verifications: Verification[]; emailLogs: EmailLog[];
 }
 
-const empty = (): DB => ({ users: [], sessions: [], conversations: [], tasks: [], projects: [], library: [], memories: [], research: [], documents: [], activity: [], settings: [] });
+const COLLECTIONS = ["users", "sessions", "conversations", "tasks", "projects", "library", "memories", "research", "documents", "activity", "settings", "verifications", "emailLogs"] as const;
+type CollectionName = (typeof COLLECTIONS)[number];
+const keyOf = (name: CollectionName, doc: Record<string, unknown>) => String(name === "settings" ? doc.userId : doc.id);
+
+const empty = (): DB => ({ users: [], sessions: [], conversations: [], tasks: [], projects: [], library: [], memories: [], research: [], documents: [], activity: [], settings: [], verifications: [], emailLogs: [] });
 
 export function dataDir(): string {
   if (process.env.NEXORA_DATA_DIR) return process.env.NEXORA_DATA_DIR;
@@ -41,8 +60,22 @@ export function dataDir(): string {
   return path.join(process.cwd(), ".data");
 }
 
+export type DbMode = "atlas" | "local" | "local-ephemeral";
+let mongoState: "off" | "connecting" | "ready" | "failed" = process.env.MONGODB_URI ? "connecting" : "off";
+let mongoRetryAt = 0;
+
+export function dbMode(): DbMode {
+  if (mongoState === "ready") return "atlas";
+  return process.env.VERCEL ? "local-ephemeral" : "local";
+}
+/** True when MONGODB_URI is present (even if a connect attempt failed). */
+export const mongoConfigured = () => !!process.env.MONGODB_URI;
+
 let cache: DB | null = null;
 let writeChain: Promise<void> = Promise.resolve();
+let hydratePromise: Promise<void> | null = null;
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let mongoDb: any = null;
 
 function dbFile() { return path.join(dataDir(), "db.json"); }
 
@@ -55,9 +88,77 @@ export function loadDB(): DB {
   return cache!;
 }
 
+/**
+ * Load the working set from Atlas on first use. Awaited at the top of every
+ * API request; a no-op once hydrated (or when no MONGODB_URI is configured).
+ * If Atlas is unreachable we keep serving from the local store and health
+ * reports the honest local mode — never a fake "atlas".
+ */
+export function ensureHydrated(): Promise<void> {
+  if (!process.env.MONGODB_URI || mongoState === "ready") return Promise.resolve();
+  if (mongoState === "failed" && Date.now() < mongoRetryAt) return Promise.resolve();
+  if (hydratePromise) return hydratePromise;
+  hydratePromise = (async () => {
+    try {
+      const { MongoClient } = await import("mongodb");
+      const client = new MongoClient(process.env.MONGODB_URI!, { serverSelectionTimeoutMS: 8000, maxPoolSize: 5 });
+      await client.connect();
+      mongoDb = client.db(process.env.MONGODB_DB || "nexora");
+      const fresh = empty();
+      for (const name of COLLECTIONS) {
+        const docs = await mongoDb.collection(name).find({}).toArray();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        (fresh as any)[name] = docs.map(({ _id, ...rest }: any) => rest);
+      }
+      // Merge: anything created locally before hydration finished (rare race
+      // on a cold instance) is kept if Atlas does not have it yet.
+      const local = loadDB();
+      for (const name of COLLECTIONS) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const remote = (fresh as any)[name] as Record<string, unknown>[];
+        const remoteKeys = new Set(remote.map((d) => keyOf(name, d)));
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        for (const doc of (local as any)[name] as Record<string, unknown>[])
+          if (!remoteKeys.has(keyOf(name, doc))) remote.push(doc);
+      }
+      cache = fresh;
+      mongoState = "ready";
+      await persistMongo();
+    } catch (e) {
+      mongoState = "failed";
+      mongoRetryAt = Date.now() + 60_000;
+      console.error("[nexora] Atlas connect failed, using local store:", (e as Error).message);
+    } finally {
+      hydratePromise = null;
+    }
+  })();
+  return hydratePromise;
+}
+
+async function persistMongo(): Promise<void> {
+  if (!mongoDb || mongoState !== "ready") return;
+  const db = loadDB();
+  for (const name of COLLECTIONS) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const docs = (db as any)[name] as Record<string, unknown>[];
+    const col = mongoDb.collection(name);
+    const keyField = name === "settings" ? "userId" : "id";
+    if (docs.length) {
+      await col.bulkWrite(
+        docs.map((d) => ({
+          replaceOne: { filter: { [keyField]: d[keyField] }, replacement: JSON.parse(JSON.stringify(d)), upsert: true },
+        })),
+        { ordered: false },
+      );
+    }
+    await col.deleteMany({ [keyField]: { $nin: docs.map((d) => d[keyField]) } });
+  }
+}
+
 export function saveDB(): Promise<void> {
   const snapshot = JSON.stringify(loadDB());
   writeChain = writeChain.then(async () => {
+    if (mongoState === "ready") { await persistMongo(); return; }
     const dir = dataDir();
     await fs.promises.mkdir(dir, { recursive: true });
     const tmp = path.join(dir, `db.${process.pid}.tmp`);

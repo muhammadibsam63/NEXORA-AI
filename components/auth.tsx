@@ -176,6 +176,7 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
       const r = mode === "signup"
         ? await api<{ user: UserInfo }>("auth/register", { body: { name, email, password } })
         : await api<{ user: UserInfo }>("auth/login", { body: { email, password, remember } });
+      if (mode === "signup") sessionStorage.setItem("nexora-just-signed-up", "1");
       toast(mode === "signup" ? `Welcome to NEXORA, ${r.user.name.split(" ")[0]}` : `Welcome back, ${r.user.name.split(" ")[0]}`);
       onAuth(r.user);
     } catch (err) {
@@ -215,7 +216,7 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
           <h2 className="auth-title">{mode === "signup" ? "Create your account" : "Welcome back"}</h2>
           <p className="auth-subtitle">
             {mode === "signup"
-              ? "Your conversations, memory, projects and agent tasks — private to you."
+              ? "Your conversations, memory, projects and agent tasks — private to you. We will email a 6-digit code to verify your address."
               : "Sign in to your intelligent workspace."}
           </p>
 

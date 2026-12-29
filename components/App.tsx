@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Home as HomeIcon, Plus, Search, MessageSquare, Globe, Telescope, Code2, Palette as PaletteIcon, FileSearch,
   FolderKanban, Library as LibraryIcon, ListTodo, Plug, Activity as ActivityIcon, Settings as SettingsIcon,
-  PanelLeft, Bell, ChevronDown, LogOut, Brain, Trash2, X, LogIn, UserPlus,
+  PanelLeft, Bell, ChevronDown, LogOut, Brain, Trash2, X, LogIn, UserPlus, Pencil, Check,
 } from "lucide-react";
 import { api, fmtDate, type UserInfo, type View } from "@/lib/client";
 import { Emblem, ToastProvider, useToast, Spinner } from "./ui";
@@ -13,6 +13,7 @@ import { Research, Documents, Coding, Creative } from "./studios";
 import { Projects, Library, Tasks, Activity, MemoryView, Integrations, Settings } from "./workspace";
 import type { Attachment } from "./composer";
 import { AuthPage } from "./auth";
+import { VerifyBanner, VerifyModal, VerifiedBadge } from "./verify";
 
 const NAV: { group: string; items: { view: View; label: string; icon: React.ElementType; kbd?: string }[] }[] = [
   { group: "HOME", items: [
@@ -113,6 +114,21 @@ function Palette({ close, go, openConv }: { close: () => void; go: (v: View) => 
   );
 }
 
+/** Group chat history: Today / Yesterday / Previous 7 days / Older. */
+function groupHistory<T extends { updatedAt: string }>(items: T[]): [string, T[]][] {
+  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const today = startOfDay(new Date());
+  const groups: [string, T[]][] = [["TODAY", []], ["YESTERDAY", []], ["PREVIOUS 7 DAYS", []], ["OLDER", []]];
+  for (const item of items) {
+    const t = startOfDay(new Date(item.updatedAt));
+    if (t >= today) groups[0][1].push(item);
+    else if (t >= today - 86400_000) groups[1][1].push(item);
+    else if (t >= today - 7 * 86400_000) groups[2][1].push(item);
+    else groups[3][1].push(item);
+  }
+  return groups.filter(([, list]) => list.length > 0);
+}
+
 function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
   const [user, setUser] = useState<UserInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -127,7 +143,13 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
   const [convId, setConvId] = useState<string | null>(null);
   const [chatKey, setChatKey] = useState(0);
   const [seed, setSeed] = useState<{ text: string; attachments: Attachment[] } | null>(null);
-  const [recent, setRecent] = useState<{ id: string; title: string; updatedAt: string }[]>([]);
+  const [recent, setRecent] = useState<{ id: string; title: string; updatedAt: string; messageCount?: number; preview?: string }[]>([]);
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState<{ id: string; title: string } | null>(null);
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [emailConfigured, setEmailConfigured] = useState(false);
   const [notif, setNotif] = useState<{ id: string; text: string; at: string }[] | null>(null);
   const [userMenu, setUserMenu] = useState(false);
   const [profileMenu, setProfileMenu] = useState(false);
@@ -135,8 +157,11 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
   const [browserStatus, setBrowserStatus] = useState("idle");
   const toast = useToast();
 
-  const refreshRecent = useCallback(async () => {
-    try { const r = await api<{ conversations: typeof recent }>("conversations"); setRecent(r.conversations.slice(0, 8)); } catch { /* guest fresh */ }
+  const refreshRecent = useCallback(async (q = "") => {
+    try {
+      const r = await api<{ conversations: typeof recent }>(`conversations${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+      setRecent(r.conversations.slice(0, 60));
+    } catch { /* guest fresh */ }
   }, []);
 
   useEffect(() => {
@@ -144,8 +169,9 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
     booted.current = true;
     (async () => {
       try {
-        const r = await api<{ user: UserInfo | null; aiConfigured: boolean }>("auth/me");
+        const r = await api<{ user: UserInfo | null; aiConfigured: boolean; emailConfigured?: boolean }>("auth/me");
         setAiConfigured(r.aiConfigured);
+        setEmailConfigured(!!r.emailConfigured);
         if (r.user) { setUser(r.user); refreshRecent(); }
         else if (initialRoute !== "login" && initialRoute !== "signup") {
           // Guest-first: workspace opens immediately, no auth wall.
@@ -200,7 +226,13 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
     toast(user?.guest ? "Guest session ended" : "Signed out");
     navigate("login");
   };
-  const onAuth = (u: UserInfo) => { setUser(u); setConvId(null); setChatKey((k) => k + 1); refreshRecent(); navigate("home"); };
+  const onAuth = (u: UserInfo) => {
+    setUser(u); setConvId(null); setChatKey((k) => k + 1); refreshRecent(); navigate("home");
+    if (!u.guest && !u.emailVerified && sessionStorage.getItem("nexora-just-signed-up")) {
+      sessionStorage.removeItem("nexora-just-signed-up");
+      setVerifyOpen(true);
+    }
+  };
 
   if (loading) return (
     <div style={{ height: "100dvh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 18 }}>
@@ -217,6 +249,70 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
         catch (e) { toast((e as Error).message, "error"); }
       }} />;
   }
+
+  const historyBlock = (
+      <div className="recent-list">
+        <div className="nav-group-title">CHAT HISTORY</div>
+        <div className="history-search">
+          <Search size={14} />
+          <input value={historyQuery} placeholder="Search chats…"
+            aria-label="Search chat history"
+            onChange={(e) => { setHistoryQuery(e.target.value); refreshRecent(e.target.value.trim()); }} />
+          {historyQuery && <button className="icon-btn" style={{ width: 20, height: 20 }} aria-label="Clear search"
+            onClick={() => { setHistoryQuery(""); refreshRecent(); }}><X size={12} /></button>}
+        </div>
+        {recent.length === 0 && (
+          <p className="history-empty">{historyQuery ? "No chats match your search." : "No chats yet. Start a conversation and it will appear here."}</p>
+        )}
+        {groupHistory(recent).map(([label, items]) => (
+          <div key={label}>
+            <div className="nav-group-title" style={{ paddingTop: 10 }}>{label}</div>
+            {items.map((c) => (
+              <div key={c.id} className={`recent-item ${convId === c.id && view === "chat" ? "active" : ""}`}
+                role="button" tabIndex={0} title={c.preview || c.title}
+                onClick={() => renaming !== c.id && openConv(c.id)}
+                onKeyDown={(e) => { if (e.key === "Enter" && renaming !== c.id) openConv(c.id); }}>
+                <MessageSquare size={14} style={{ flexShrink: 0 }} />
+                {renaming === c.id ? (
+                  <input className="rename-input" value={renameText} autoFocus aria-label="Rename chat"
+                    onChange={(e) => setRenameText(e.target.value)}
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={async (e) => {
+                      if (e.key === "Enter") {
+                        const title = renameText.trim();
+                        if (title) { await api(`conversations/${c.id}`, { method: "PATCH", body: { title } }); toast("Chat renamed"); }
+                        setRenaming(null); refreshRecent(historyQuery.trim());
+                      }
+                      if (e.key === "Escape") setRenaming(null);
+                    }} />
+                ) : (
+                  <span className="t">{c.title}
+                    <span className="meta">{c.messageCount ?? 0} messages · {fmtDate(c.updatedAt)}</span>
+                  </span>
+                )}
+                <span className="acts">
+                  {renaming === c.id ? (
+                    <button className="icon-btn" aria-label="Save name" onClick={async (e) => {
+                      e.stopPropagation();
+                      const title = renameText.trim();
+                      if (title) { await api(`conversations/${c.id}`, { method: "PATCH", body: { title } }); toast("Chat renamed"); }
+                      setRenaming(null); refreshRecent(historyQuery.trim());
+                    }}><Check size={13} /></button>
+                  ) : (
+                    <button className="icon-btn" aria-label={`Rename chat ${c.title}`} onClick={(e) => {
+                      e.stopPropagation(); setRenaming(c.id); setRenameText(c.title);
+                    }}><Pencil size={13} /></button>
+                  )}
+                  <button className="icon-btn" aria-label={`Delete chat ${c.title}`} onClick={(e) => {
+                    e.stopPropagation(); setConfirmDelete({ id: c.id, title: c.title });
+                  }}><Trash2 size={13} /></button>
+                </span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+  );
 
   return (
     <div className="shell">
@@ -246,29 +342,14 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
                   {item.kbd && <span className="kbd">{item.kbd}</span>}
                 </button>
               ))}
+              {g.group === "INTELLIGENCE" && historyBlock}
             </div>
           ))}
-          {recent.length > 0 && (
-            <div className="recent-list">
-              <div className="nav-group-title">RECENT CHATS</div>
-              {recent.map((c) => (
-                <div key={c.id} className="recent-item" role="button" tabIndex={0} onClick={() => openConv(c.id)}
-                  onKeyDown={(e) => { if (e.key === "Enter") openConv(c.id); }}>
-                  <MessageSquare size={14} style={{ flexShrink: 0 }} />
-                  <span className="t">{c.title}</span>
-                  <button className="del icon-btn" style={{ width: 24, height: 24 }} aria-label={`Delete chat ${c.title}`}
-                    onClick={async (e) => { e.stopPropagation(); await api(`conversations/${c.id}`, { method: "DELETE" }); refreshRecent(); toast("Chat deleted"); }}>
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
         </nav>
         <div className="sidebar-foot" style={{ position: "relative" }}>
           <button className="user-chip" onClick={() => setUserMenu(!userMenu)} aria-haspopup="menu" aria-expanded={userMenu}>
             <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>
-            <span className="user-meta"><span className="n">{user.name}</span><span className="e" style={{ display: "block" }}>{user.guest ? "Guest workspace" : user.email}</span></span>
+            <span className="user-meta"><span className="n"><span className="t-name">{user.name}</span> <VerifiedBadge verified={user.emailVerified} guest={user.guest} /></span><span className="e" style={{ display: "block" }}>{user.guest ? "Guest workspace" : user.email}</span></span>
             <ChevronDown size={15} color="var(--text-muted)" />
           </button>
           {userMenu && (
@@ -338,6 +419,7 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
           </div>
         </header>
 
+        <VerifyBanner user={user} emailConfigured={emailConfigured} onVerify={() => setVerifyOpen(true)} />
         <main className="view" key={view}>
           {view === "home" && <div className="view-inner" style={{ maxWidth: 1180, paddingTop: 8 }}>
             <Home userName={user.name} aiConfigured={aiConfigured} go={go} model={model} setModel={setModel} agent={agent} setAgent={setAgent} onAsk={askFromHome} />
@@ -374,6 +456,30 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
           ))}
         </nav>
       </div>
+      {verifyOpen && !user.guest && !user.emailVerified && (
+        <VerifyModal user={user} onClose={() => setVerifyOpen(false)} onVerified={(u) => setUser(u)} />
+      )}
+      {confirmDelete && (
+        <div className="modal-scrim" onClick={() => setConfirmDelete(null)} role="dialog" aria-modal="true" aria-label="Delete chat">
+          <div className="modal" style={{ maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
+            <h2 style={{ fontSize: 18, fontWeight: 800 }}>Delete this chat?</h2>
+            <p style={{ color: "var(--text-secondary)", fontSize: 14, lineHeight: 1.6, margin: "10px 0 20px" }}>
+              “{confirmDelete.title}” and all its messages will be permanently deleted.
+            </p>
+            <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+              <button className="btn btn-ghost" onClick={() => setConfirmDelete(null)}>Cancel</button>
+              <button className="btn btn-danger" onClick={async () => {
+                const id = confirmDelete.id;
+                setConfirmDelete(null);
+                await api(`conversations/${id}`, { method: "DELETE" });
+                if (convId === id) { setConvId(null); setChatKey((k) => k + 1); }
+                refreshRecent(historyQuery.trim());
+                toast("Chat deleted");
+              }}>Delete chat</button>
+            </div>
+          </div>
+        </div>
+      )}
       {palette && <Palette close={() => setPalette(false)} go={go} openConv={openConv} />}
     </div>
   );

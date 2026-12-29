@@ -5,6 +5,8 @@
 import { detectBlock, searchUrl, normalizeEngine, otherEngine } from "../lib/search-utils.mjs";
 import { parseFence, detectLanguage } from "../lib/code-utils.mjs";
 import { detectLanguage as detectLang, parseLanguageInstruction, parseLengthInstruction, resolveLanguage } from "../lib/language.mjs";
+import { checkEmailShape } from "../lib/email-check.mjs";
+import { makeChallenge, checkCode, checkToken, cooldownSeconds } from "../lib/verify-core.mjs";
 
 const BASE = process.env.BASE_URL || "http://localhost:3417";
 let pass = 0, fail = 0;
@@ -57,6 +59,32 @@ for (const [info, code, want] of [
 ]) check(`code label ${info || "(auto)"} -> ${want}`, parseFence(info, code).label === want, JSON.stringify(parseFence(info, code)));
 check("detectLanguage tsx", detectLanguage("export const A = () => <div className=\"x\" />;") === "tsx");
 
+
+// unit: fake/disposable email defence (round 4)
+check("disposable email rejected", checkEmailShape("someone@mailinator.com").ok === false);
+check("example.com rejected", checkEmailShape("a@example.com").ok === false);
+check("gmial typo suggestion", checkEmailShape("user@gmial.com").suggestion === "user@gmail.com", JSON.stringify(checkEmailShape("user@gmial.com")));
+check("valid gmail ok", checkEmailShape("user.name@gmail.com").ok === true);
+check("valid custom domain ok", checkEmailShape("hello@nexora-ai.dev").ok === true);
+check("bad syntax rejected", checkEmailShape("not-an-email").ok === false);
+
+// unit: verification challenge lifecycle (round 4)
+{
+  const t0 = Date.now();
+  const ch = makeChallenge({ id: "v1", userId: "u1", email: "a@gmail.com", code: "482916", token: "tok-abc", nowMs: t0 });
+  check("challenge stores hashes only", !JSON.stringify(ch).includes("482916") && !JSON.stringify(ch).includes("tok-abc"));
+  check("wrong code rejected with attempts left", (() => { const r = checkCode(ch, "u1", "000000", t0 + 1000); return !r.ok && r.attemptsLeft === 4; })());
+  check("correct code verifies", checkCode(ch, "u1", "482916", t0 + 2000).ok === true);
+  check("expired code rejected", checkCode(ch, "u1", "482916", t0 + 11 * 60_000).expired === true);
+  check("resend cooldown active", cooldownSeconds(ch, t0 + 10_000) === 50);
+  check("resend cooldown clears", cooldownSeconds(ch, t0 + 61_000) === 0);
+  const ch2 = makeChallenge({ id: "v2", userId: "u1", email: "a@gmail.com", code: "111111", token: "tok-xyz", nowMs: t0 });
+  for (let i = 0; i < 5; i++) checkCode(ch2, "u1", "999999", t0 + 1000);
+  check("attempt limit locks even correct code", checkCode(ch2, "u1", "111111", t0 + 2000).ok === false);
+  check("verify link token ok", checkToken(ch, "tok-abc", t0 + 1000).ok === true);
+  check("verify link wrong token rejected", checkToken(ch, "tok-nope", t0 + 1000).ok === false);
+  check("verify link expired rejected", checkToken(ch, "tok-abc", t0 + 11 * 60_000).expired === true);
+}
 
 // unit: language detection + explicit instructions + preference (round 3)
 for (const [msg, want] of [
@@ -117,7 +145,7 @@ for (const p of ["/settings", "/projects", "/library", "/browser", "/research", 
   check(`route ${p} 200`, pg.status === 200, `status=${pg.status}`);
 }
 
-const email = `test-${Date.now()}@nexora.local`;
+const email = `nexora.test.${Date.now()}@gmail.com`;
 
 // health + auth
 let r = await req("health");
@@ -276,7 +304,7 @@ r = await req("auth/login", { body: { email, password: "wrong-password" } });
 check("wrong password rejected", r.status === 400);
 r = await req("auth/register", { body: { name: "Bad", email: "not-an-email", password: "secret6" } });
 check("invalid email rejected", r.status === 400);
-r = await req("auth/register", { body: { name: "Short", email: `short-${Date.now()}@nexora.local`, password: "123" } });
+r = await req("auth/register", { body: { name: "Short", email: `nexora.short.${Date.now()}@gmail.com`, password: "123" } });
 check("short password rejected", r.status === 400);
 // remember-me off → browser-session cookie (no Max-Age); on → 30 days
 {
@@ -290,6 +318,51 @@ check("short password rejected", r.status === 400);
 cookie = cookie1;
 r = await req("auth/logout", { body: {} });
 check("logout", r.status === 200);
+
+// email verification + chat history (round 4)
+r = await req("health");
+check("health reports dbMode + emailConfigured", typeof r.data.dbMode === "string" && "emailConfigured" in r.data, JSON.stringify(r.data));
+{
+  const savedCookie = cookie; cookie = "";
+  const vEmail = `nexora.verify.${Date.now()}@gmail.com`;
+  r = await req("auth/register", { body: { name: "Verify Tester", email: vEmail, password: "secret6" } });
+  check("signup starts unverified + honest email state", r.status === 200 && r.data.user?.emailVerified === false && "emailConfigured" in (r.data.verification || {}), JSON.stringify(r.data));
+  r = await req("auth/verify-status");
+  check("verify status endpoint", r.status === 200 && r.data.verified === false && r.data.hasActiveCode === true, JSON.stringify(r.data));
+  r = await req("auth/verify-code", { body: { code: "000000" } });
+  check("wrong verification code rejected", r.status === 400 && /Incorrect|attempt/i.test(r.data.error || ""), JSON.stringify(r.data));
+  r = await req("auth/resend-verification", { body: {} });
+  check("resend cooldown enforced (429)", r.status === 429 && r.data.cooldownSeconds > 0, JSON.stringify(r.data));
+  r = await req("auth/verify-token", { body: { token: "bogus-token" } });
+  check("bogus verify link rejected", r.status === 400);
+  // chat history for this account: create, search, rename already covered; search + isolation here
+  c = await chat("History search needle xyzzy");
+  const histConv = c.meta?.conversationId;
+  r = await req("conversations?q=xyzzy");
+  check("chat history search finds conversation", r.data.conversations?.some((x) => x.id === histConv), JSON.stringify(r.data).slice(0, 160));
+  r = await req("conversations?q=definitely-not-present-qqq");
+  check("chat history search empty state", Array.isArray(r.data.conversations) && r.data.conversations.length === 0);
+  r = await req("conversations");
+  const listed = r.data.conversations?.find((x) => x.id === histConv);
+  check("history list has count + preview + time", !!listed && listed.messageCount >= 2 && typeof listed.preview === "string" && !!listed.updatedAt);
+  const vCookie = cookie; cookie = "";
+  r = await req("auth/guest", { body: {} });
+  r = await req(`conversations/${histConv}`);
+  check("guest cannot open account chat history", r.status === 404);
+  r = await req("conversations");
+  check("guest history isolated (empty)", Array.isArray(r.data.conversations) && r.data.conversations.length === 0);
+  cookie = vCookie;
+  r = await req(`conversations/${histConv}`, { method: "DELETE" });
+  check("chat history delete", r.status === 200);
+  r = await req(`conversations/${histConv}`);
+  check("deleted chat gone", r.status === 404);
+  cookie = "";
+  r = await req("auth/register", { body: { name: "Fake", email: "x@mailinator.com", password: "secret6" } });
+  check("disposable signup rejected via API", r.status === 400 && /Disposable/i.test(r.data.error || ""), JSON.stringify(r.data));
+  r = await req("auth/register", { body: { name: "Typo", email: "x@gmial.com", password: "secret6" } });
+  check("typo signup rejected with suggestion", r.status === 400 && /gmail\.com/.test(r.data.error || ""), JSON.stringify(r.data));
+  cookie = savedCookie;
+}
 
 console.log(results.join("\n"));
 console.log(`\n${pass} passed, ${fail} failed, ${pass + fail} total`);
