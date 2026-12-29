@@ -400,8 +400,8 @@ export function Settings({ user, aiConfigured, go, onUser }: { user: UserInfo; a
             <h2 style={{ fontSize: 17, fontWeight: 800 }}>Browser Agent</h2>
             <Row title="Headless browser" desc="Off = visible Chromium window on desktop/local (BROWSER_HEADLESS=false). Serverless always runs headless.">
               <Switch on={s.browserHeadless} label="Headless browser" onChange={(v) => save({ browserHeadless: v }, v ? "Headless mode on" : "Visible browser preferred")} /></Row>
-            <Row title="Default search engine" desc="Used by Deep Research and browser search tasks.">
-              <Seg value={s.searchEngine} options={["duckduckgo"]} onChange={(v) => save({ searchEngine: v })} /></Row>
+            <Row title="Default search engine" desc="Used by browser search tasks. If the chosen engine blocks the request, NEXORA automatically retries once on the other engine.">
+              <Seg value={s.searchEngine} options={["bing", "duckduckgo"]} onChange={(v) => save({ searchEngine: v })} /></Row>
             <Row title="Approval gates" desc="Submit, send, purchase, publish and delete actions always require your approval. This cannot be disabled.">
               <span className="chip emerald"><ShieldCheck size={13} /> Always on</span></Row>
           </>}

@@ -40,13 +40,14 @@ async function bingSearch(query: string, limit: number): Promise<Source[]> {
 }
 
 export async function webSearch(query: string, limit = 8): Promise<Source[]> {
+  // Bing first: DuckDuckGo 418-blocks datacenter IPs (Vercel), Bing serves them.
   try {
-    const ddg = await duckSearch(query, limit);
-    if (ddg.length) return ddg;
+    const bing = await bingSearch(query, limit);
+    if (bing.length) return bing;
     throw new Error("empty");
   } catch {
-    const bing = await bingSearch(query, limit).catch(() => []);
-    if (bing.length) return bing;
+    const ddg = await duckSearch(query, limit).catch(() => []);
+    if (ddg.length) return ddg;
     throw new Error("Search providers returned no results (rate-limiting). Try again shortly.");
   }
 }

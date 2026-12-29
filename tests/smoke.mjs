@@ -2,6 +2,8 @@
  * NEXORA AI smoke/integration suite. Runs against a live server.
  * Usage: BASE_URL=http://localhost:3417 npm test
  */
+import { detectBlock, searchUrl, normalizeEngine, otherEngine } from "../lib/search-utils.mjs";
+
 const BASE = process.env.BASE_URL || "http://localhost:3417";
 let pass = 0, fail = 0;
 const results = [];
@@ -23,6 +25,18 @@ async function req(path, opts = {}) {
   try { data = JSON.parse(text); } catch { data = { raw: text }; }
   return { status: res.status, data, text };
 }
+
+// unit: search URL builder + anti-bot block detection (regression: DDG 418)
+check("search URL defaults to Bing", searchUrl(undefined, "Karachi weather") === "https://www.bing.com/search?q=Karachi%20weather");
+check("search URL DuckDuckGo selectable", searchUrl("duckduckgo", "Karachi weather") === "https://duckduckgo.com/?q=Karachi%20weather");
+check("engine fallback pair", otherEngine("bing") === "duckduckgo" && otherEngine("duckduckgo") === "bing" && normalizeEngine("junk") === "bing");
+check("DDG 418 error page detected as blocked", !!detectBlock(
+  "https://duckduckgo.com/static-pages/home-error/418.html?bno=84f2&is_tor=0&is_ar=0&is_netp=0",
+  "DuckDuckGo - Protection. Privacy. Peace of mind.",
+  "SEARCH Homepage Themes Settings DOWNLOADS iOS Browser Android Browser Unexpected error. Please try again. If error persists, please email us."));
+check("captcha/unusual-traffic detected", !!detectBlock("https://www.google.com/sorry/index", "Sorry", "Our systems have detected unusual traffic from your computer network."));
+check("real Bing results not flagged", detectBlock("https://www.bing.com/search?q=Karachi+weather", "Karachi weather - Search", "Karachi, Sindh weather forecast: 31°C sunny. Humidity 62%.") === null);
+check("normal content page not flagged", detectBlock("https://example.com/about", "About us", "We build tools for Karachi students and teachers.") === null);
 
 const email = `test-${Date.now()}@nexora.local`;
 
@@ -117,6 +131,7 @@ r = await req("library", { body: { kind: "note", title: "Smoke note", content: "
 check("library create", r.status === 200);
 r = await req("settings", { method: "PATCH", body: { density: "compact" } });
 check("settings persist", r.data.settings?.density === "compact");
+check("default search engine is Bing", r.data.settings?.searchEngine === "bing", JSON.stringify(r.data.settings?.searchEngine));
 r = await req("search?q=Test%20Project");
 check("global search finds project", r.data.results?.some((x) => x.kind === "project"));
 r = await req("integrations");

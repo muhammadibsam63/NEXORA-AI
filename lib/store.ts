@@ -81,7 +81,7 @@ export function logActivity(userId: string, kind: string, text: string) {
 }
 
 export function defaultSettings(userId: string, displayName = ""): Settings {
-  return { userId, density: "comfortable", motion: "full", accent: "emerald", defaultModel: "openrouter/free", customModel: "", temperature: 0.7, searchEngine: "duckduckgo", browserHeadless: true, memoryEnabled: true, displayName };
+  return { userId, density: "comfortable", motion: "full", accent: "emerald", defaultModel: "openrouter/free", customModel: "", temperature: 0.7, searchEngine: "bing", browserHeadless: true, memoryEnabled: true, displayName };
 }
 
 export function getSettings(userId: string): Settings {

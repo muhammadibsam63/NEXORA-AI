@@ -96,7 +96,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
       const plan = planForTask(taskText);
       const task = { id: uid(), userId: user.id, kind: "browser", title: taskText.slice(0, 120), status: "running", result: "", steps: plan.map((t) => ({ id: uid(), title: t, status: "pending" as "pending"|"running"|"done"|"failed"|"awaiting-approval", at: now() })), createdAt: now(), updatedAt: now() };
       await mutate((d) => { d.tasks.unshift(task); logActivity(user.id, "browser", `Browser task: ${task.title}`); });
-      const { state, result } = await runTask(user.id, taskText, headless);
+      const { state, result } = await runTask(user.id, taskText, headless, settings.searchEngine);
       await mutate(() => {
         task.status = state.status === "failed" ? "failed" : "completed";
         task.result = result.slice(0, 4000);
@@ -108,7 +108,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
     if (route === "browser/action" && method === "POST") {
       const settings = getSettings(user.id);
       const headless = process.env.BROWSER_HEADLESS ? process.env.BROWSER_HEADLESS !== "false" : settings.browserHeadless;
-      const { state, result } = await browserAction(user.id, str(body.action, 40), (body.payload || {}) as Record<string, string>, headless);
+      const { state, result } = await browserAction(user.id, str(body.action, 40), (body.payload || {}) as Record<string, string>, headless, settings.searchEngine);
       await mutate(() => logActivity(user.id, "browser", `Browser ${str(body.action, 40)}: ${result.split("\n")[0].slice(0, 100)}`));
       return json({ state, result });
     }
@@ -404,7 +404,7 @@ async function chatStream(user: User, body: Record<string, unknown>): Promise<Re
         } else if (agent === "browser" || (agent === "auto" && cls.intent === "browser" && /^(open|browse|go to|visit)/i.test(message))) {
           send({ type: "status", text: "Driving the browser agent…" });
           const headless = process.env.BROWSER_HEADLESS ? process.env.BROWSER_HEADLESS !== "false" : settings.browserHeadless;
-          const { result } = await runTask(user.id, message, headless);
+          const { result } = await runTask(user.id, message, headless, settings.searchEngine);
           full = `## Browser Agent result\n\n${result}\n\nOpen **Browser Agent** to see the live screenshot, timeline and controls.`;
           send({ type: "chunk", text: full });
         } else if (hasAIKey()) {
