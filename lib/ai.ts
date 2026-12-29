@@ -166,7 +166,7 @@ export function languageAck(language: LanguageId): string {
   }
 }
 
-export interface BasicContext { name: string; memories: string[]; docText?: string; docName?: string; language?: LanguageId; }
+export interface BasicContext { name: string; memories: string[]; docText?: string; docName?: string; language?: LanguageId; providerFailed?: boolean; length?: "short" | "detail" | null; }
 
 /** Natural capability summary per language — real modules only, correct grammar. */
 export function capabilitiesText(language: LanguageId, name = ""): string {
@@ -190,11 +190,17 @@ export function basicAnswer(text: string, ctx: BasicContext): string {
   const cls = classify(t);
   const language: LanguageId = ctx.language || cls.language;
   const urdu = language === "roman-urdu" || language === "hinglish";
-  const basicNote = urdu
-    ? "\n\n> **Basic mode:** aam AI chat ke liye OpenRouter API key chahiye (Integrations mein setup guide mojood hai). Browser Agent, Research, Documents, Coding workspace aur Memory abhi bhi asal mein kaam karte hain."
-    : language === "urdu"
-      ? "\n\n> **Basic mode:** عام AI گفتگو کے لیے OpenRouter API key درکار ہے۔ Browser Agent، Research، Documents، Coding workspace اور Memory اب بھی اصل میں کام کرتے ہیں۔"
-      : "\n\n> **Basic mode:** general AI chat needs the OpenRouter API key (setup guide in Integrations). Browser Agent, Research, Documents, the Coding workspace and Memory already work for real.";
+  const basicNote = ctx.providerFailed
+    ? (urdu
+        ? "\n\n> Note: AI provider is waqt masroof hai, is liye ye jawab local core se diya hai. Thodi der baad dobara pooch lein to poora AI jawab mil jayega."
+        : language === "urdu"
+          ? "\n\n> نوٹ: AI provider اس وقت مصروف ہے، اس لیے یہ جواب مقامی نظام سے دیا ہے۔ تھوڑی دیر بعد دوبارہ پوچھیں تو مکمل AI جواب مل جائے گا۔"
+          : "\n\n> Note: the AI provider is busy right now, so this answer came from the local core. Ask again in a moment for the full AI reply.")
+    : urdu
+      ? "\n\n> **Basic mode:** aam AI chat ke liye OpenRouter API key chahiye (Integrations mein setup guide mojood hai). Browser Agent, Research, Documents, Coding workspace aur Memory abhi bhi asal mein kaam karte hain."
+      : language === "urdu"
+        ? "\n\n> **Basic mode:** عام AI گفتگو کے لیے OpenRouter API key درکار ہے۔ Browser Agent، Research، Documents، Coding workspace اور Memory اب بھی اصل میں کام کرتے ہیں۔"
+        : "\n\n> **Basic mode:** general AI chat needs the OpenRouter API key (setup guide in Integrations). Browser Agent, Research, Documents, the Coding workspace and Memory already work for real.";
 
   const math = tryMath(t);
   if (math !== null) return `**${math}**`;
@@ -256,6 +262,13 @@ export function basicAnswer(text: string, ctx: BasicContext): string {
     return urdu
       ? `**Creative Studio** kholein, wahan draft, rewrite aur brainstorm ke tools mojood hain. Basic mode mein ye structured local templates use karte hain; OpenRouter key ke saath ye poori AI generation ban jati hai.${basicNote}`
       : `Open **Creative Studio** for drafting, rewriting and brainstorming tools. In Basic mode those use structured local templates; with the OpenRouter key they become full AI generation.${basicNote}`;
+
+  if (ctx.length === "short")
+    return urdu
+      ? `Main AI chat, coding, Browser Agent, Deep Research, document analysis aur creative kaam kar sakta hoon. Image generation abhi available nahi hai.${ctx.providerFailed ? " (AI provider is waqt masroof hai, ye mukhtasar jawab local core se hai.)" : ""}`
+      : language === "urdu"
+        ? `میں AI chat، coding، Browser Agent، Deep Research، دستاویز کا تجزیہ اور تخلیقی کام کر سکتا ہوں۔ تصویر بنانے کی سہولت ابھی دستیاب نہیں ہے۔`
+        : `I can handle AI chat, coding, the Browser Agent, Deep Research, document analysis and creative work. Image generation isn't available yet.${ctx.providerFailed ? " (The AI provider is busy; this short answer came from the local core.)" : ""}`;
 
   return urdu
     ? `Samajh gaya. Is sawal ka mukammal AI jawab dene ke liye mujhe OpenRouter model chahiye, jo abhi configured nahi hai, aur main jhoota jawab nahi dunga.\n\nTab tak main ye asal kaam kar sakta hoon: Browser Agent chala sakta hoon, Deep Research se asal sources ke saath report bana sakta hoon, document parh kar khulasa de sakta hoon, Coding workspace mein files par kaam kar sakta hoon, hisaab kar sakta hoon (maslan "calculate 45*12+7") aur aap ki baatein yaad rakh sakta hoon.${basicNote}`

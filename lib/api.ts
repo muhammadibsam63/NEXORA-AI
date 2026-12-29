@@ -438,7 +438,7 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
             // Provider returned nothing usable — never leave a blank reply.
             full = lang.source === "explicit" && message.length < 80
               ? languageAck(lang.language)
-              : basicAnswer(message, { name: user.name, memories, language: lang.language });
+              : basicAnswer(message, { name: user.name, memories, language: lang.language, providerFailed: true, length });
             send({ type: "chunk", text: full });
           }
         } else {
@@ -457,7 +457,7 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
           // user's language instead of a raw error dump or blank reply.
           full = lang.source === "explicit" && message.length < 80
             ? languageAck(lang.language)
-            : basicAnswer(message, { name: user.name, memories, language: lang.language });
+            : basicAnswer(message, { name: user.name, memories, language: lang.language, providerFailed: true, length });
           send({ type: "chunk", text: full });
         } else {
           send({ type: "chunk", text: lang.language === "roman-urdu"
