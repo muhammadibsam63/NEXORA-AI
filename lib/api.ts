@@ -1,6 +1,6 @@
 import { loadDB, mutate, uid, now, logActivity, getSettings, type User } from "./store";
 import { register, login, guestUser, createSession, sessionCookie, clearCookie, userFromRequest, publicUser, rateLimit } from "./auth";
-import { classify, routeModel, hasAIKey, streamOpenRouter, basicAnswer, maxTokensFor } from "./ai";
+import { classify, routeModel, hasAIKey, streamOpenRouter, basicAnswer, languageAck, maxTokensFor } from "./ai";
 import { buildChatSystemPrompt, buildCodingAssistPrompt, buildResearchSynthesisPrompt, buildDocumentQaPrompt, buildCreativePrompt } from "./prompts";
 import { resolveLanguage, parseLengthInstruction, type LanguageId } from "./language";
 import { MODELS, INTEGRATIONS, PROVIDERS, TOOLS } from "./registry";
@@ -434,6 +434,13 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
               { role: "user", content: docCtx ? `${docCtx}\n\n---\n${message}` : message },
             ],
           })) { full += chunk; send({ type: "chunk", text: chunk }); }
+          if (!full.trim()) {
+            // Provider returned nothing usable — never leave a blank reply.
+            full = lang.source === "explicit" && message.length < 80
+              ? languageAck(lang.language)
+              : basicAnswer(message, { name: user.name, memories, language: lang.language });
+            send({ type: "chunk", text: full });
+          }
         } else {
           const doc = Array.isArray(body.documentIds) && body.documentIds.length
             ? db.documents.find((d) => d.userId === user.id && (body.documentIds as string[]).includes(d.id))
@@ -444,10 +451,19 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
           for (let i = 0; i < parts.length; i += 6) { send({ type: "chunk", text: parts.slice(i, i + 6).join("") }); await new Promise((r) => setTimeout(r, 12)); }
         }
       } catch (e) {
-        full = full || `Something went wrong: ${(e as Error).message}`;
-        send({ type: "error", text: (e as Error).message });
-        if (!full.includes("Something went wrong")) send({ type: "chunk", text: `\n\n> Error: ${(e as Error).message}` });
-        else send({ type: "chunk", text: full });
+        console.error("[nexora chat]", (e as Error).message);
+        if (!full.trim()) {
+          // Provider failed after retries: honest local fallback in the
+          // user's language instead of a raw error dump or blank reply.
+          full = lang.source === "explicit" && message.length < 80
+            ? languageAck(lang.language)
+            : basicAnswer(message, { name: user.name, memories, language: lang.language });
+          send({ type: "chunk", text: full });
+        } else {
+          send({ type: "chunk", text: lang.language === "roman-urdu"
+            ? "\n\n> Note: jawab yahin ruk gaya kyunki AI provider ne connection band kar diya. Dobara pooch lein, main wahi se aage barhunga."
+            : "\n\n> Note: the reply stopped here because the AI provider dropped the connection. Ask again and I will continue." });
+        }
       }
       assistantMsg.content = full;
       assistantMsg.meta = meta;

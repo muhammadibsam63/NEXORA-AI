@@ -72,7 +72,11 @@ export async function* streamOpenRouter(opts: {
   if (!key) throw new Error("OPENROUTER_API_KEY is not configured");
   const chain = [...new Set([opts.model, ...FALLBACK_CHAIN])];
   let lastErr = "";
-  for (const model of chain) {
+  // Free-tier providers occasionally return 200 with an empty stream under
+  // rate pressure; one full-chain retry with backoff clears most of those.
+  for (let attempt = 0; attempt < 2; attempt++) {
+   if (attempt > 0) await new Promise((r) => setTimeout(r, 1500));
+   for (const model of chain) {
     try {
       const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
         method: "POST",
@@ -101,7 +105,9 @@ export async function* streamOpenRouter(opts: {
           if (data === "[DONE]") continue;
           try {
             const j = JSON.parse(data);
-            const delta = j.choices?.[0]?.delta?.content;
+            const raw = j.choices?.[0]?.delta?.content;
+            const delta = typeof raw === "string" ? raw
+              : Array.isArray(raw) ? raw.map((part: { text?: string }) => part?.text || "").join("") : "";
             if (delta) { got = true; yield delta; }
           } catch { /* partial frame */ }
         }
@@ -112,6 +118,7 @@ export async function* streamOpenRouter(opts: {
       if ((e as Error).name === "AbortError") throw e;
       lastErr = (e as Error).message;
     }
+   }
   }
   throw new Error(`AI provider unavailable (${lastErr}). Check the OpenRouter key and model in Integrations.`);
 }
@@ -143,6 +150,21 @@ const CODING_NOTES: Record<string, string> = {
   "closure": "A **closure** is a function that remembers variables from its outer scope.\n\n```js\nfunction counter() {\n  let n = 0;\n  return () => ++n;\n}\nconst inc = counter();\ninc(); // 1\ninc(); // 2\n```",
   "flexbox": "**Flexbox** lays items along one axis.\n\n```css\n.row { display:flex; gap:16px; align-items:center; justify-content:space-between; }\n```\n\nUse Grid for two-dimensional layouts, Flexbox for one-dimensional rows/columns.",
 };
+
+/** Natural acknowledgement when the user sets/changes reply language. */
+export function languageAck(language: LanguageId): string {
+  switch (language) {
+    case "roman-urdu":
+    case "hinglish":
+      return "Ji bilkul, ab main aap se Roman Urdu mein baat karunga. Aap mujh se kuch bhi pooch sakte hain — coding, research, ya koi aam sawal. Bataiye, kya madad chahiye?";
+    case "urdu":
+      return "جی بالکل، اب میں آپ سے اردو میں بات کروں گا۔ آپ مجھ سے کچھ بھی پوچھ سکتے ہیں — کوڈنگ، تحقیق، یا کوئی عام سوال۔ بتائیے، کیا مدد چاہیے؟";
+    case "hindi":
+      return "जी बिल्कुल, अब मैं आपसे हिंदी में बात करूँगा। आप मुझसे कुछ भी पूछ सकते हैं — कोडिंग, रिसर्च, या कोई सामान्य सवाल। बताइए, क्या मदद चाहिए?";
+    default:
+      return "Of course, I'll reply in English from now on. Ask me anything — coding, research, or a general question. How can I help?";
+  }
+}
 
 export interface BasicContext { name: string; memories: string[]; docText?: string; docName?: string; language?: LanguageId; }
 
