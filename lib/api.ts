@@ -41,7 +41,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
     // ---------- chat ----------
     if (route === "chat" && method === "POST") {
       if (!rateLimit(req, "chat", 40)) return err("Rate limit reached. Wait a minute.", 429);
-      return chatStream(user, body);
+      return chatStream(req, user, body);
     }
     if (route === "conversations" && method === "GET") {
       return json({ conversations: db.conversations.filter((c) => c.userId === user.id).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ messages, ...c }) => ({ ...c, messageCount: messages.length, preview: messages[messages.length - 1]?.content.slice(0, 90) || "" })) });
@@ -355,7 +355,7 @@ function basicCreative(tool: string, prompt: string): string {
   }
 }
 
-async function chatStream(user: User, body: Record<string, unknown>): Promise<Response> {
+async function chatStream(req: Request, user: User, body: Record<string, unknown>): Promise<Response> {
   const message = str(body.message, 20000).trim();
   if (!message) return err("Message is empty.");
   const db = loadDB();
@@ -367,8 +367,10 @@ async function chatStream(user: User, body: Record<string, unknown>): Promise<Re
   }
   const agent = str(body.agent, 40) || conv.agent || "auto";
   const cls = classify(message);
-  // Persistent language preference: explicit instruction > conversation > user default > detected.
-  const lang = resolveLanguage({ message, conversationPreference: conv.language || "", userPreference: settings.language || "" });
+  // Persistent language preference: explicit instruction > conversation >
+  // language cookie (survives serverless instance rotation) > user default > detected.
+  const cookieLang = (req.headers.get("cookie") || "").match(/(?:^|;\s*)nexora_lang=([a-z-]+)/)?.[1] || "";
+  const lang = resolveLanguage({ message, conversationPreference: conv.language || cookieLang, userPreference: settings.language || "" });
   const length = parseLengthInstruction(message);
   if (lang.preference) {
     const pref = lang.preference;
@@ -459,5 +461,7 @@ async function chatStream(user: User, body: Record<string, unknown>): Promise<Re
       controller.close();
     },
   });
-  return new Response(stream, { headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" } });
+  const headers: Record<string, string> = { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" };
+  if (lang.preference) headers["Set-Cookie"] = `nexora_lang=${lang.preference}; Path=/; Max-Age=${60 * 60 * 24 * 365}; SameSite=Lax`;
+  return new Response(stream, { headers });
 }
