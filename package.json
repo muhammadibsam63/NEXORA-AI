@@ -1,0 +1,36 @@
+{
+  "name": "nexora-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NEXORA AI — Intelligence Beyond Boundaries. Next-generation AI assistant and autonomous agent platform.",
+  "scripts": {
+    "dev": "next dev -p 3417",
+    "build": "next build",
+    "start": "next start -p 3417",
+    "test": "node tests/smoke.mjs",
+    "screenshots": "node scripts/screenshots.mjs",
+    "desktop": "electron desktop/main.cjs",
+    "desktop:pack": "electron-builder --win --config desktop/electron-builder.yml"
+  },
+  "dependencies": {
+    "@sparticuz/chromium": "^143.0.0",
+    "gsap": "^3.12.5",
+    "lucide-react": "^0.469.0",
+    "mammoth": "^1.8.0",
+    "next": "^15.1.0",
+    "playwright-core": "^1.49.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "unpdf": "^0.12.0",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8",
+    "typescript": "^5.7.0"
+  },
+  "engines": { "node": ">=20" }
+}

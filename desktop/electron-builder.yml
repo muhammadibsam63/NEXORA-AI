@@ -1,0 +1,14 @@
+appId: ai.nexora.desktop
+productName: NEXORA AI
+directories:
+  output: desktop/dist
+files:
+  - desktop/**/*
+  - public/icons/**/*
+  - package.json
+win:
+  target: nsis
+  icon: public/icons/icon-512.png
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true

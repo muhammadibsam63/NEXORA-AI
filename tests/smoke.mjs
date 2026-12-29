@@ -1,0 +1,168 @@
+/**
+ * NEXORA AI smoke/integration suite. Runs against a live server.
+ * Usage: BASE_URL=http://localhost:3417 npm test
+ */
+const BASE = process.env.BASE_URL || "http://localhost:3417";
+let pass = 0, fail = 0;
+const results = [];
+function check(name, ok, detail = "") {
+  if (ok) { pass++; results.push(`PASS  ${name}`); }
+  else { fail++; results.push(`FAIL  ${name} ${detail}`); }
+}
+let cookie = "";
+async function req(path, opts = {}) {
+  const res = await fetch(`${BASE}/api/${path}`, {
+    method: opts.method || (opts.body || opts.form ? "POST" : "GET"),
+    headers: { ...(opts.form ? {} : { "Content-Type": "application/json" }), ...(cookie ? { Cookie: cookie } : {}) },
+    body: opts.form || (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
+  });
+  const setCookie = res.headers.get("set-cookie");
+  if (setCookie) cookie = setCookie.split(";")[0];
+  const text = await res.text();
+  let data = {};
+  try { data = JSON.parse(text); } catch { data = { raw: text }; }
+  return { status: res.status, data, text };
+}
+
+const email = `test-${Date.now()}@nexora.local`;
+
+// health + auth
+let r = await req("health");
+check("health endpoint", r.status === 200 && r.data.ok === true);
+r = await req("conversations");
+check("unauthenticated API blocked (401)", r.status === 401);
+r = await req("auth/register", { body: { name: "Test Explorer", email, password: "secret6" } });
+check("register creates account + session", r.status === 200 && r.data.user?.email === email, JSON.stringify(r.data));
+r = await req("auth/register", { body: { name: "Dup", email, password: "secret6" } });
+check("duplicate email rejected", r.status === 400);
+r = await req("auth/me");
+check("session returns user", r.data.user?.email === email);
+
+// chat basic mode + classification + memory command
+async function chat(message, extra = {}) {
+  const res = await fetch(`${BASE}/api/chat`, {
+    method: "POST", headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ message, ...extra }),
+  });
+  const text = await res.text();
+  let meta = null, full = "";
+  for (const line of text.split("\n\n")) {
+    if (!line.startsWith("data:")) continue;
+    try { const ev = JSON.parse(line.slice(5)); if (ev.type === "meta") meta = ev; if (ev.type === "chunk") full += ev.text; } catch {}
+  }
+  return { status: res.status, meta, full };
+}
+let c = await chat("calculate 45*12+7");
+check("chat streams + classifies + math", c.status === 200 && !!c.meta?.intent && c.full.includes("547"), c.full.slice(0, 120));
+c = await chat("remember that I prefer short answers");
+check("remember command saves memory", /saved to memory/i.test(c.full), c.full.slice(0, 120));
+r = await req("memories");
+check("memory persisted", r.data.items?.some((m) => m.text.includes("short answers")));
+const memId = r.data.items?.[0]?.id;
+r = await req(`memories/${memId}`, { method: "PATCH", body: { text: "I prefer very short answers" } });
+check("memory edit", r.status === 200);
+r = await req("memories", { body: { text: "my password is hunter2" } });
+check("secret memory refused", r.status === 400);
+c = await chat("what do you remember?");
+check("memory recall in chat", c.full.includes("very short answers"), c.full.slice(0, 160));
+c = await chat("mujhe batao tum kya kar sakte ho");
+check("roman urdu understood", c.meta?.language === "roman-urdu", JSON.stringify(c.meta));
+
+// conversations CRUD
+r = await req("conversations");
+check("conversations listed", Array.isArray(r.data.conversations) && r.data.conversations.length >= 1);
+const convId = r.data.conversations[0].id;
+r = await req(`conversations/${convId}`);
+check("conversation has messages", r.data.conversation?.messages?.length >= 2);
+r = await req(`conversations/${convId}`, { method: "PATCH", body: { title: "Renamed chat" } });
+check("conversation rename", r.data.conversation?.title === "Renamed chat");
+
+// documents
+const form = new FormData();
+form.append("file", new Blob(["NEXORA document intelligence test. The quarterly revenue grew by twenty percent. Customers in Karachi reported high satisfaction with the platform."], { type: "text/plain" }), "report.txt");
+r = await req("documents", { form });
+check("txt document parsed + summarized", r.status === 200 && r.data.document?.summary?.length > 10, JSON.stringify(r.data).slice(0, 200));
+const docId = r.data.document?.id;
+r = await req(`documents/${docId}/ask`, { body: { question: "How much did revenue grow?" } });
+check("document Q&A extractive", /twenty percent/i.test(r.data.answer || ""), r.data.answer);
+const csvForm = new FormData();
+csvForm.append("file", new Blob(["city,sales\nKarachi,120\nLahore,95\n"], { type: "text/csv" }), "sales.csv");
+r = await req("documents", { form: csvForm });
+check("csv table parsed", r.data.document?.table?.length === 3);
+const badForm = new FormData();
+badForm.append("file", new Blob(["MZ"], { type: "application/octet-stream" }), "evil.exe");
+r = await req("documents", { form: badForm });
+check("unsupported file type rejected", r.status >= 400);
+
+// coding sandbox
+r = await req("coding/tree");
+check("coding sandbox seeded", r.data.files?.some((f) => f.path === "hello.js"));
+r = await req("coding/run", { body: { command: "node hello.js" } });
+check("allowlisted command runs", r.data.exitCode === 0 && /Hello/.test(r.data.output), r.data.output);
+r = await req("coding/run", { body: { command: "npm test" } });
+check("sandbox tests run", /test passed/.test(r.data.output), r.data.output);
+r = await req("coding/run", { body: { command: "rm -rf /" } });
+check("dangerous command blocked", r.data.exitCode === 126);
+r = await req("coding/file?path=" + encodeURIComponent("../../etc/passwd"));
+check("path traversal blocked", r.status >= 400);
+r = await req("coding/file", { body: { path: "src/new.js", content: "console.log(1);\n" } });
+check("create file in sandbox", r.status === 200);
+r = await req("coding/diff", { body: { path: "src/new.js", content: "console.log(2);\n" } });
+check("diff preview", r.data.diff?.some((d) => d.type === "add"));
+
+// projects / library / settings
+r = await req("projects", { body: { name: "Test Project", description: "smoke", status: "Active", color: "#20D6A0" } });
+check("project create", r.status === 200 && !!r.data.item?.id);
+r = await req("library", { body: { kind: "note", title: "Smoke note", content: "# Hello" } });
+check("library create", r.status === 200);
+r = await req("settings", { method: "PATCH", body: { density: "compact" } });
+check("settings persist", r.data.settings?.density === "compact");
+r = await req("search?q=Test%20Project");
+check("global search finds project", r.data.results?.some((x) => x.kind === "project"));
+r = await req("integrations");
+check("integration checklist", r.data.integrations?.length >= 5 && "aiConfigured" in r.data);
+
+// research (real network; honest failure acceptable but reported)
+try {
+  r = await req("research", { body: { query: "what is the capital of Pakistan", depth: "quick" } });
+  check("research returns real sources", r.status === 200 && r.data.report?.sources?.length > 0 && r.data.report.sources.every((s) => /^https?:\/\//.test(s.url)), JSON.stringify(r.data).slice(0, 200));
+} catch (e) { check("research returns real sources", false, e.message); }
+
+// browser agent (real chromium, safe site)
+try {
+  // External egress from this VM is proxy-restricted for browsers, so the
+  // deterministic target is the app itself (a real HTTP navigation).
+  // On Windows/Vercel the same code navigates the public web directly.
+  r = await req("browser/task", { body: { task: `open ${BASE}/` } });
+  check("browser navigates (real Chromium)", r.status === 200 && (r.data.state?.url || "").includes("localhost"), JSON.stringify(r.data.state?.url) + " " + (r.data.state?.error || ""));
+  check("browser screenshot captured", typeof r.data.state?.screenshot === "string" && r.data.state.screenshot.startsWith("data:image"));
+  check("browser observation extracted", /NEXORA/i.test(r.data.result || ""), (r.data.result || "").slice(0, 160));
+  r = await req("browser/action", { body: { action: "extract" } });
+  check("browser extract action", /Title:/.test(r.data.result || ""));
+  r = await req("browser/action", { body: { action: "stop" } });
+  check("browser stop", r.status === 200);
+} catch (e) { check("browser agent", false, e.message); }
+
+// creative + tasks + activity
+r = await req("creative", { body: { tool: "brainstorm", prompt: "AI study app for Karachi students" } });
+check("creative generation saved", r.status === 200 && r.data.result?.length > 50);
+r = await req("creative", { body: { tool: "image", prompt: "a cat" } });
+check("image generation honest setup state", r.status === 501);
+r = await req("tasks");
+check("tasks persisted", r.data.tasks?.length >= 2);
+r = await req("activity");
+check("activity logged", r.data.activity?.length >= 3);
+
+// permission isolation: second user cannot see first user's data
+const cookie1 = cookie; cookie = "";
+r = await req("auth/guest", { body: {} });
+check("guest workspace", r.status === 200 && r.data.user?.guest === true);
+r = await req(`conversations/${convId}`);
+check("cross-user access blocked (404)", r.status === 404);
+cookie = cookie1;
+r = await req("auth/logout", { body: {} });
+check("logout", r.status === 200);
+
+console.log(results.join("\n"));
+console.log(`\n${pass} passed, ${fail} failed, ${pass + fail} total`);
+process.exit(fail ? 1 : 0);
