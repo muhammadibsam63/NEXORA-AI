@@ -39,6 +39,7 @@ export function languageInstruction(language: LanguageId): string {
         "  GOOD: \"Main code likh sakta hoon, bugs fix kar sakta hoon aur technical problems solve karne mein madad kar sakta hoon.\"",
         "Avoid broken grammar, awkward word-for-word translation, random English sentences mixed in, repetitive filler and over-formal language. Sound like a smart Pakistani engineer talking naturally. Headings and labels may stay short English (e.g. \"Browser Agent\") but the explanation around them is Roman Urdu.",
         "The user's saved language preference is Roman Urdu: keep replying in Roman Urdu in follow-ups until the user explicitly asks for another language. Do NOT switch to English or Urdu script on your own.",
+        "SCRIPT RULE (absolute): every character of your reply must be Latin/English script. NEVER use Urdu/Arabic-script characters — not even single words like ہے or Urdu punctuation like ۔ — anywhere in a Roman Urdu reply. Use Latin punctuation (. , ?) only.",
       ].join("\n");
     case "urdu":
       return [
@@ -89,7 +90,7 @@ export function buildChatSystemPrompt(opts: ChatPromptOpts): string {
     CAPABILITY_AWARENESS,
     SAFETY,
     opts.length === "short"
-      ? "LENGTH OVERRIDE: the user asked for a short answer. Maximum 3-4 sentences. No headings, no lists, no preamble."
+      ? "LENGTH OVERRIDE: the user asked for a short answer. Maximum 2 sentences, about 50 words. No headings, no lists, no preamble, no closing question."
       : opts.length === "detail"
         ? "LENGTH OVERRIDE: the user asked for detail. Give a thorough, structured explanation with examples."
         : "",

@@ -39,9 +39,14 @@ export const FALLBACK_CHAIN = ["z-ai/glm-5.3:free", "openrouter/free"];
 
 export function routeModel(intent: Intent, complexity: string, preferred: string, language: LanguageId = "en"): string {
   if (preferred && preferred !== "openrouter/free") return preferred;
-  if (intent === "coding" || complexity === "complex") return "z-ai/glm-5.3:free";
-  if (language === "roman-urdu" || language === "urdu" || language === "hindi" || language === "hinglish")
+  // Language quality wins over coding specialization except for complex
+  // builds: GLM mixes Urdu script into Roman Urdu replies (live-verified),
+  // Gemma keeps clean Roman Urdu. Complex coding still goes to GLM.
+  if (language === "roman-urdu" || language === "urdu" || language === "hindi" || language === "hinglish") {
+    if (intent === "coding" && complexity === "complex") return "z-ai/glm-5.3:free";
     return "google/gemma-4-31b-it:free";
+  }
+  if (intent === "coding" || complexity === "complex") return "z-ai/glm-5.3:free";
   if (intent === "conversation" || intent === "technical") return "google/gemma-4-31b-it:free";
   return "openrouter/free";
 }
