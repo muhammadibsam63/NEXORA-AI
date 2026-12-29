@@ -296,7 +296,7 @@ export function Integrations({ aiConfigured }: { aiConfigured: boolean }) {
 }
 
 /* ---------------- Settings ---------------- */
-interface SettingsData { density: string; motion: string; accent: string; defaultModel: string; customModel: string; temperature: number; searchEngine: string; browserHeadless: boolean; memoryEnabled: boolean; displayName: string; }
+interface SettingsData { density: string; motion: string; accent: string; defaultModel: string; customModel: string; temperature: number; searchEngine: string; browserHeadless: boolean; memoryEnabled: boolean; displayName: string; language: string; }
 const SECTIONS = [
   { id: "profile", label: "Profile", icon: User },
   { id: "appearance", label: "Appearance", icon: Palette },
@@ -379,11 +379,10 @@ export function Settings({ user, aiConfigured, go, onUser }: { user: UserInfo; a
               <span className={`chip ${aiConfigured ? "emerald" : "warn"}`}>{aiConfigured ? "Configured" : "Pending"}</span></Row>
             <Row title="Default model" desc="Capability routing may pick a specialist model per request; your explicit composer choice always wins.">
               <select className="input" style={{ width: 240 }} value={s.defaultModel} onChange={(e) => save({ defaultModel: e.target.value }, "Default model saved")} aria-label="Default model">
-                <option value="openrouter/free">Auto · Free Router</option>
-                <option value="meta-llama/llama-3.3-70b-instruct:free">Llama 3.3 70B · Free</option>
-                <option value="google/gemini-2.0-flash-exp:free">Gemini 2.0 Flash · Free</option>
-                <option value="deepseek/deepseek-r1:free">DeepSeek R1 · Free</option>
-                <option value="qwen/qwen-2.5-coder-32b-instruct:free">Qwen Coder 32B · Free</option>
+                <option value="openrouter/free">Auto · Smart Routing (recommended)</option>
+                <option value="google/gemma-4-31b-it:free">Gemma 4 31B · Free — best Roman Urdu</option>
+                <option value="z-ai/glm-5.3:free">GLM 5.3 · Free — coding + reasoning</option>
+                <option value="nvidia/nemotron-3-ultra-550b-a55b:free">Nemotron 3 Ultra · Free</option>
               </select></Row>
             <Row title="Custom model ID" desc="Any OpenRouter model ID. Overrides the default when set.">
               <div style={{ display: "flex", gap: 8 }}>
@@ -395,6 +394,15 @@ export function Settings({ user, aiConfigured, go, onUser }: { user: UserInfo; a
                 onChange={(e) => setS({ ...s, temperature: Number(e.target.value) })}
                 onMouseUp={() => save({ temperature: s.temperature }, "Temperature saved")} onTouchEnd={() => save({ temperature: s.temperature }, "Temperature saved")} />
             </Row>
+            <Row title="Reply language" desc="NEXORA remembers your language per conversation. Saying 'Roman Urdu mein baat karo' or 'Explain in English' in chat updates this automatically.">
+              <select className="input" style={{ width: 240 }} value={s.language || ""} onChange={(e) => save({ language: e.target.value }, "Language preference saved")} aria-label="Reply language">
+                <option value="">Auto-detect</option>
+                <option value="roman-urdu">Roman Urdu</option>
+                <option value="en">English</option>
+                <option value="urdu">Urdu (script)</option>
+                <option value="hindi">Hindi</option>
+                <option value="hinglish">Hinglish</option>
+              </select></Row>
           </>}
           {section === "browser" && <>
             <h2 style={{ fontSize: 17, fontWeight: 800 }}>Browser Agent</h2>

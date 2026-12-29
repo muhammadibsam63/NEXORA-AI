@@ -24,12 +24,15 @@ export interface ModelDef {
   id: string; label: string; provider: string; note: string;
   capabilities: ("chat" | "reasoning" | "coding" | "vision" | "tools")[];
 }
+// Verified against OpenRouter's live /models list on 2026-12-29.
+// Routing (lib/ai.ts): conversation + Roman Urdu/Urdu/Hindi -> Gemma 4 31B
+// (strongest multilingual grammar on free tier); coding/complex -> GLM 5.3;
+// every route falls back to openrouter/free.
 export const MODELS: ModelDef[] = [
-  { id: "openrouter/free", label: "Auto · Free Router", provider: "openrouter", note: "Routes to an available free model", capabilities: ["chat", "tools"] },
-  { id: "meta-llama/llama-3.3-70b-instruct:free", label: "Llama 3.3 70B · Free", provider: "openrouter", note: "Strong general reasoning", capabilities: ["chat", "reasoning", "tools"] },
-  { id: "google/gemini-2.0-flash-exp:free", label: "Gemini 2.0 Flash · Free", provider: "openrouter", note: "Fast, vision-capable", capabilities: ["chat", "vision", "tools"] },
-  { id: "deepseek/deepseek-r1:free", label: "DeepSeek R1 · Free", provider: "openrouter", note: "Deep reasoning", capabilities: ["chat", "reasoning"] },
-  { id: "qwen/qwen-2.5-coder-32b-instruct:free", label: "Qwen Coder 32B · Free", provider: "openrouter", note: "Coding specialist", capabilities: ["chat", "coding"] },
+  { id: "openrouter/free", label: "Auto · Smart Routing", provider: "openrouter", note: "NEXORA picks the best free model per request", capabilities: ["chat", "tools"] },
+  { id: "google/gemma-4-31b-it:free", label: "Gemma 4 31B · Free", provider: "openrouter", note: "Multilingual — best Roman Urdu/Urdu grammar", capabilities: ["chat", "reasoning", "tools"] },
+  { id: "z-ai/glm-5.3:free", label: "GLM 5.3 · Free", provider: "openrouter", note: "Coding + deep reasoning specialist", capabilities: ["chat", "coding", "reasoning", "tools"] },
+  { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "Nemotron 3 Ultra · Free", provider: "openrouter", note: "Large reasoning model", capabilities: ["chat", "reasoning"] },
 ];
 
 export interface ToolDef { id: string; label: string; hint: string; intents: string[]; }

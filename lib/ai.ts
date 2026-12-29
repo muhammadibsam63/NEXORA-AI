@@ -3,13 +3,15 @@
  * honest Basic mode. Provider keys live only in server env vars.
  */
 
+import { detectLanguage, type LanguageId } from "./language";
+
 export type Intent = "conversation" | "technical" | "coding" | "research" | "browser" | "document" | "creative" | "complex";
+export type { LanguageId };
 
 export { MODELS } from "./registry";
 
-export function classify(text: string): { intent: Intent; complexity: "simple" | "medium" | "complex"; language: "en" | "roman-urdu" } {
+export function classify(text: string): { intent: Intent; complexity: "simple" | "medium" | "complex"; language: LanguageId } {
   const t = text.toLowerCase();
-  const romanUrdu = /\b(kya|hai|hain|mujhe|mera|meri|karo|krdo|batao|chahiye|kaise|kyun|nahi|acha|theek|jan|bro|yr|karna|likho|banao|samjhao)\b/.test(t);
   let intent: Intent = "conversation";
   if (/(https?:\/\/|open (the )?(website|site|page|browser)|browse|go to|visit|click|search (on|in) (google|youtube|the web))/.test(t)) intent = "browser";
   else if (/(research|investigate|compare|sources|latest|news|market|report on|deep dive|find information)/.test(t)) intent = "research";
@@ -20,38 +22,39 @@ export function classify(text: string): { intent: Intent; complexity: "simple" |
   const words = text.split(/\s+/).length;
   const complexity = words > 90 || /(step by step|complete|full|entire|multi|plan|strategy|build)/.test(t) ? "complex" : words > 30 ? "medium" : "simple";
   if (complexity === "complex" && intent === "conversation") intent = "complex";
-  return { intent, complexity, language: romanUrdu ? "roman-urdu" : "en" };
+  return { intent, complexity, language: detectLanguage(text).language };
 }
 
-export function routeModel(intent: Intent, complexity: string, preferred: string): string {
+/**
+ * Capability-aware routing over CURRENT OpenRouter free models
+ * (verified against the live /models list 2026-12-29 — the old
+ * llama/gemini/qwen/deepseek free IDs no longer exist).
+ * - Conversational + Roman Urdu/Urdu/Hindi turns: Gemma 4 31B (Google's
+ *   multilingual model — strongest Urdu/Roman Urdu grammar on the free tier).
+ * - Coding / complex reasoning: GLM 5.3 (strong coding + reasoning).
+ * Every route falls back through FALLBACK_CHAIN ending in openrouter/free,
+ * so a stale/rate-limited model can never down the feature.
+ */
+export const FALLBACK_CHAIN = ["z-ai/glm-5.3:free", "openrouter/free"];
+
+export function routeModel(intent: Intent, complexity: string, preferred: string, language: LanguageId = "en"): string {
   if (preferred && preferred !== "openrouter/free") return preferred;
-  if (intent === "coding") return "qwen/qwen-2.5-coder-32b-instruct:free";
-  if (complexity === "complex") return "deepseek/deepseek-r1:free";
+  if (intent === "coding" || complexity === "complex") return "z-ai/glm-5.3:free";
+  if (language === "roman-urdu" || language === "urdu" || language === "hindi" || language === "hinglish")
+    return "google/gemma-4-31b-it:free";
+  if (intent === "conversation" || intent === "technical") return "google/gemma-4-31b-it:free";
   return "openrouter/free";
 }
 
 export const hasAIKey = () => !!process.env.OPENROUTER_API_KEY;
 
-export function systemPrompt(opts: { name: string; memories: string[]; intent: Intent; language: string }) {
-  return [
-    "You are NEXORA AI — Intelligence Beyond Boundaries. A premium, precise AI assistant and autonomous agent, working at the standard of a senior/staff engineer and expert generalist.",
-    "CORE STANDARD: correctness, relevance, clarity and completeness. Never invent facts, sources, APIs, or completed actions. State uncertainty and limits honestly. No filler, no generic padding, no repeating the question back.",
-    "DEPTH MATCHING: simple questions get short, direct answers. Complex, coding, build or 'complete/full/god-level' requests get the complete solution — never a fragment, stub, or 'rest is similar' when full work was asked for.",
-    "CODING STANDARD: when code is requested, deliver complete, runnable code. For multi-file work go file by file, each file in its own fenced code block labelled with its path (```tsx:components/Example.tsx). Include imports, types, error/loading/empty states, and the exact run/install commands. Explain key decisions briefly after the code, note edge cases and how to verify/test. Never use placeholder comments like '// your code here' in place of requested logic. If a requirement is ambiguous, make the sensible professional choice, state it in one line, and keep building.",
-    "STRUCTURE: use markdown headings, lists and tables for complex answers. Lead with the result or direct answer, then detail. End build answers with a short 'How to run / verify' and honest 'Limits / next steps' when relevant.",
-    "RESEARCH HONESTY: distinguish verified facts from uncertain information; never fabricate citations or links.",
-    opts.language === "roman-urdu"
-      ? "The user is writing in Roman Urdu. Reply naturally in Roman Urdu (code, commands and technical terms stay in English). Match their energy: complete, god-level delivery, explained simply."
-      : "Reply in clear English unless the user writes another language; then match their language.",
-    `User name: ${opts.name}. Request type: ${opts.intent}.`,
-    opts.memories.length ? `Relevant saved memory (user-approved):\n${opts.memories.map((m) => `- ${m}`).join("\n")}` : "",
-  ].filter(Boolean).join("\n");
-}
+// System instructions live in lib/prompts.ts (central architecture).
 
-/** Output budget by intent/complexity so long code is never truncated early. */
-export function maxTokensFor(intent: Intent, complexity: string): number {
+/** Output budget by intent/complexity/length instruction. */
+export function maxTokensFor(intent: Intent, complexity: string, length?: "short" | "detail" | null): number {
+  if (length === "short") return 500;
   if (intent === "coding" || intent === "complex") return 8000;
-  if (complexity === "complex") return 6000;
+  if (complexity === "complex" || length === "detail") return 6000;
   if (complexity === "medium" || intent === "research" || intent === "creative" || intent === "technical") return 3500;
   return 1500;
 }
@@ -62,7 +65,7 @@ export async function* streamOpenRouter(opts: {
 }): AsyncGenerator<string> {
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw new Error("OPENROUTER_API_KEY is not configured");
-  const chain = [...new Set([opts.model, "openrouter/free"])];
+  const chain = [...new Set([opts.model, ...FALLBACK_CHAIN])];
   let lastErr = "";
   for (const model of chain) {
     try {
@@ -136,37 +139,63 @@ const CODING_NOTES: Record<string, string> = {
   "flexbox": "**Flexbox** lays items along one axis.\n\n```css\n.row { display:flex; gap:16px; align-items:center; justify-content:space-between; }\n```\n\nUse Grid for two-dimensional layouts, Flexbox for one-dimensional rows/columns.",
 };
 
-export interface BasicContext { name: string; memories: string[]; docText?: string; docName?: string; }
+export interface BasicContext { name: string; memories: string[]; docText?: string; docName?: string; language?: LanguageId; }
+
+/** Natural capability summary per language — real modules only, correct grammar. */
+export function capabilitiesText(language: LanguageId, name = ""): string {
+  switch (language) {
+    case "roman-urdu":
+    case "hinglish":
+      return `Main **NEXORA AI** hoon aur main sirf chat nahi karta, asal kaam bhi kar sakta hoon:\n\n- **AI Chat** — main aap ke sawalon ke jawab de sakta hoon, mushkil topics ko asaan alfaaz mein samjha sakta hoon aur code bhi likh sakta hoon.\n- **Browser Agent** — main asal browser chala kar websites khol sakta hoon, search kar sakta hoon, click kar sakta hoon aur screenshot le sakta hoon.\n- **Deep Research** — main web par search karke asal sources parh sakta hoon aur citations ke saath report bana sakta hoon.\n- **Coding Agent** — main files edit kar sakta hoon, bugs fix karne mein madad kar sakta hoon aur tests chala sakta hoon.\n- **Document Intelligence** — main PDF, DOCX aur CSV files ko parh kar un ka khulasa aur sawalon ke jawab de sakta hoon.\n- **Creative Studio** — main draft likh sakta hoon, text behtar bana sakta hoon aur naye ideas de sakta hoon.\n- **Projects, Library aur Memory** — main aap ke projects, files aur pasandeeda settings yaad rakh sakta hoon.\n\nEk sach ye bhi hai ke image generation abhi configured nahi hai, is liye main tasveer banane ka dawa nahi karunga. Batain, pehle kya karna hai?`;
+    case "urdu":
+      return `میں **NEXORA AI** ہوں اور میں صرف بات چیت نہیں کرتا، اصل کام بھی کر سکتا ہوں:\n\n- **AI Chat** — میں آپ کے سوالات کے جواب دے سکتا ہوں، مشکل موضوعات آسان الفاظ میں سمجھا سکتا ہوں اور کوڈ بھی لکھ سکتا ہوں۔\n- **Browser Agent** — میں اصل براؤزر چلا کر ویب سائٹس کھول سکتا ہوں، تلاش کر سکتا ہوں اور اسکرین شاٹ لے سکتا ہوں۔\n- **Deep Research** — میں ویب پر تلاش کر کے اصل ذرائع پڑھ سکتا ہوں اور حوالوں کے ساتھ رپورٹ بنا سکتا ہوں۔\n- **Coding Agent** — میں فائلیں تبدیل کر سکتا ہوں، خرابیاں دور کرنے میں مدد کر سکتا ہوں اور ٹیسٹ چلا سکتا ہوں۔\n- **Document Intelligence** — میں PDF، DOCX اور CSV فائلیں پڑھ کر ان کا خلاصہ اور سوالات کے جواب دے سکتا ہوں۔\n- **Creative Studio** — میں مسودہ لکھ سکتا ہوں، متن بہتر بنا سکتا ہوں اور نئے خیالات دے سکتا ہوں۔\n- **Projects، Library اور Memory** — میں آپ کے منصوبے، فائلیں اور پسند یاد رکھ سکتا ہوں۔\n\nایک سچ یہ بھی ہے کہ تصویر بنانے کی سہولت ابھی منسلک نہیں ہے، اس لیے میں اس کا دعویٰ نہیں کروں گا۔ بتائیں، پہلے کیا کرنا ہے؟`;
+    case "hindi":
+      return `मैं **NEXORA AI** हूँ और मैं सिर्फ़ बातचीत नहीं करता, असली काम भी कर सकता हूँ:\n\n- **AI Chat** — मैं आपके सवालों के जवाब दे सकता हूँ, कठिन विषय आसान शब्दों में समझा सकता हूँ और कोड भी लिख सकता हूँ।\n- **Browser Agent** — मैं असली ब्राउज़र चलाकर वेबसाइट खोल सकता हूँ, खोज सकता हूँ और स्क्रीनशॉट ले सकता हूँ।\n- **Deep Research** — मैं वेब पर खोजकर असली स्रोत पढ़ सकता हूँ और संदर्भों के साथ रिपोर्ट बना सकता हूँ।\n- **Coding Agent** — मैं फ़ाइलें बदल सकता हूँ, ग़लतियाँ ठीक करने में मदद कर सकता हूँ और टेस्ट चला सकता हूँ।\n- **Document Intelligence** — मैं PDF, DOCX और CSV फ़ाइलें पढ़कर उनका सारांश और सवालों के जवाब दे सकता हूँ।\n- **Creative Studio** — मैं ड्राफ़्ट लिख सकता हूँ, टेक्स्ट बेहतर बना सकता हूँ और नए विचार दे सकता हूँ।\n- **Projects, Library और Memory** — मैं आपके प्रोजेक्ट, फ़ाइलें और पसंद याद रख सकता हूँ।\n\nएक सच यह भी है कि इमेज जनरेशन अभी जुड़ा नहीं है, इसलिए मैं उसका दावा नहीं करूँगा। बताइए, पहले क्या करना है?`;
+    default:
+      return `I'm **NEXORA AI**, and I don't just chat — I can do real work:\n\n- **AI Chat** — I can answer questions, explain hard topics clearly and write complete code.\n- **Browser Agent** — I can drive a real browser: open sites, search, click and capture screenshots.\n- **Deep Research** — I can search the web, read real sources and build cited reports.\n- **Coding Agent** — I can edit files, help fix bugs and run tests in a sandbox.\n- **Document Intelligence** — I can read PDF, DOCX and CSV files, summarize them and answer questions.\n- **Creative Studio** — I can draft, rewrite and brainstorm content.\n- **Projects, Library and Memory** — I can keep your projects, files and preferences saved.\n\nOne honest limit: image generation isn't configured yet, so I won't claim to create images. What would you like to do first?`;
+  }
+}
 
 /** Honest local intelligence. Never pretends to be a hosted model. */
 export function basicAnswer(text: string, ctx: BasicContext): string {
   const t = text.trim();
   const low = t.toLowerCase();
   const cls = classify(t);
-  const urdu = cls.language === "roman-urdu";
+  const language: LanguageId = ctx.language || cls.language;
+  const urdu = language === "roman-urdu" || language === "hinglish";
   const basicNote = urdu
-    ? "\n\n> **Basic mode:** general AI chat ke liye OpenRouter API key chahiye (Integrations mein setup guide hai). Browser Agent, Research, Documents, Coding workspace aur Memory abhi bhi real kaam karte hain."
-    : "\n\n> **Basic mode:** general AI chat needs the OpenRouter API key (setup guide in Integrations). Browser Agent, Research, Documents, the Coding workspace and Memory already work for real.";
+    ? "\n\n> **Basic mode:** aam AI chat ke liye OpenRouter API key chahiye (Integrations mein setup guide mojood hai). Browser Agent, Research, Documents, Coding workspace aur Memory abhi bhi asal mein kaam karte hain."
+    : language === "urdu"
+      ? "\n\n> **Basic mode:** عام AI گفتگو کے لیے OpenRouter API key درکار ہے۔ Browser Agent، Research، Documents، Coding workspace اور Memory اب بھی اصل میں کام کرتے ہیں۔"
+      : "\n\n> **Basic mode:** general AI chat needs the OpenRouter API key (setup guide in Integrations). Browser Agent, Research, Documents, the Coding workspace and Memory already work for real.";
 
   const math = tryMath(t);
-  if (math !== null) return `**${math}**\n\nCalculated locally by the NEXORA core.${urdu ? "" : ""}`;
+  if (math !== null) return `**${math}**`;
 
-  if (/^(hi|hello|hey|salam|assalam|aoa)\b/.test(low))
+  if (/(what can you do|your features|capabilities|kya kar sakte|kya kya kar|tum kya|aap kya|کیا کر سکتے|क्या कर सकते)/.test(low))
+    return capabilitiesText(language, ctx.name) + basicNote;
+
+  if (/^(hi|hello|hey|salam|assalam|aoa)\b/.test(low) || /^(السلام|नमस्ते)/.test(t))
     return urdu || /salam|assalam/.test(low)
-      ? `Wa alaikum assalam, ${ctx.name}. Main **NEXORA AI** hoon — Intelligence Beyond Boundaries.\n\nMain abhi ye real kaam kar sakta hoon:\n- **Browser Agent** — website kholna, search, click, screenshot\n- **Deep Research** — real sources ke saath report\n- **Document Intelligence** — PDF/DOCX/CSV analyze karna\n- **Coding Agent** — files edit + tests run karna\n- **Memory** — "remember that ..." likho, main yaad rakhunga${basicNote}`
-      : `Hello ${ctx.name}, I'm **NEXORA AI** — Intelligence Beyond Boundaries.\n\nRight now I can do real work in:\n- **Browser Agent** — open sites, search, click, screenshot\n- **Deep Research** — grounded reports with real sources\n- **Document Intelligence** — analyze PDF/DOCX/CSV/XLSX\n- **Coding Agent** — edit files and run tests in a sandbox\n- **Memory** — say "remember that ..." and I'll keep it${basicNote}`;
-
-  if (/(what can you do|your features|capabilities|help me|kya kar sakte)/.test(low))
-    return `## NEXORA capabilities\n\n| Module | What it does |\n|---|---|\n| AI Chat | Conversation with classification + model routing |\n| Browser Agent | Real Chromium automation with approvals |\n| Deep Research | Web search, source reading, cited reports |\n| Coding Agent | Sandboxed editor, diffs, allowlisted terminal |\n| Document Intelligence | PDF/DOCX/CSV/XLSX/TXT analysis + Q&A |\n| Creative Studio | Drafting, rewriting, brainstorming |\n| Memory | User-controlled saved preferences |\n\nTry: *"research the best laptops under $800"*, *"open example.com"*, or attach a document.${basicNote}`;
+      ? `Wa alaikum assalam, ${ctx.name}. Main **NEXORA AI** hoon — Intelligence Beyond Boundaries.\n\nAap mujh se sawal pooch sakte hain, code likhwa sakte hain, Browser Agent se website khulwa sakte hain, Deep Research se asal sources ke saath report banwa sakte hain, ya document attach karke us ka khulasa le sakte hain. Batain, kya karna hai?${basicNote}`
+      : language === "urdu"
+        ? `وعلیکم السلام، ${ctx.name}۔ میں **NEXORA AI** ہوں۔ آپ مجھ سے سوال پوچھ سکتے ہیں، کوڈ لکھوا سکتے ہیں، Browser Agent سے ویب سائٹ کھلوا سکتے ہیں یا دستاویز کا خلاصہ لے سکتے ہیں۔ بتائیں، کیا کرنا ہے؟${basicNote}`
+        : `Hello ${ctx.name}, I'm **NEXORA AI** — Intelligence Beyond Boundaries.\n\nYou can ask me questions, get complete code written, drive the Browser Agent, run Deep Research with real sources, or attach a document for analysis. What would you like to do?${basicNote}`;
 
   if (/(what do you remember|my memory|meri memory|kya yaad)/.test(low))
     return ctx.memories.length
-      ? `## What I remember about you\n\n${ctx.memories.map((m) => `- ${m}`).join("\n")}\n\nYou can review, edit or delete these anytime in **Settings → Memory** or the Memory panel.`
-      : `I don't have any saved memories for you yet. Say **"remember that ..."** and I'll store it — you control it fully in Settings → Memory.`;
+      ? (urdu
+          ? `## Mujhe aap ke baare mein ye yaad hai\n\n${ctx.memories.map((m) => `- ${m}`).join("\n")}\n\nAap ye sab **Settings → Memory** mein kabhi bhi dekh, badal ya delete kar sakte hain.`
+          : `## What I remember about you\n\n${ctx.memories.map((m) => `- ${m}`).join("\n")}\n\nYou can review, edit or delete these anytime in **Settings → Memory**.`)
+      : (urdu
+          ? `Abhi tak maine aap ki koi baat yaad nahi rakhi. Aap "remember that ..." likhein to main wo baat mehfooz kar lunga, aur us par poora control aap ke paas rahega.`
+          : `I don't have any saved memories for you yet. Say **"remember that ..."** and I'll store it — you control it fully in Settings → Memory.`);
 
   if (/(what time|current time|date today|aaj ki date|kitne baje)/.test(low)) {
     const d = new Date();
-    return `Server time: **${d.toUTCString()}**\n\nYour device clock in the top bar shows your local time.`;
+    return urdu
+      ? `Server ka waqt is waqt **${d.toUTCString()}** hai. Aap ke device ka local waqt oopar wali bar mein nazar aa raha hai.`
+      : `Server time: **${d.toUTCString()}**\n\nYour device clock in the top bar shows your local time.`;
   }
 
   if (ctx.docText) {
@@ -174,22 +203,36 @@ export function basicAnswer(text: string, ctx: BasicContext): string {
     const words = low.split(/\W+/).filter((w) => w.length > 3);
     const scored = sentences.map((s) => ({ s, score: words.filter((w) => s.toLowerCase().includes(w)).length })).sort((a, b) => b.score - a.score);
     const top = scored.filter((x) => x.score > 0).slice(0, 4);
-    if (top.length) return `From **${ctx.docName || "your document"}** (extractive answer, Basic mode):\n\n${top.map((x) => `> ${x.s.trim()}`).join("\n\n")}${basicNote}`;
-    return `I searched **${ctx.docName || "your document"}** but found no passage matching that question. Try different keywords, or open Document Intelligence for the full summary.${basicNote}`;
+    if (top.length) return urdu
+      ? `**${ctx.docName || "aap ki document"}** mein se mutaliqa hissa ye hai:\n\n${top.map((x) => `> ${x.s.trim()}`).join("\n\n")}${basicNote}`
+      : `From **${ctx.docName || "your document"}** (extractive answer, Basic mode):\n\n${top.map((x) => `> ${x.s.trim()}`).join("\n\n")}${basicNote}`;
+    return urdu
+      ? `Maine **${ctx.docName || "aap ki document"}** parh li hai, lekin is sawal se mutaliqa koi hissa nahi mila. Doosray alfaaz se pooch kar dekhein, ya Document Intelligence mein poora khulasa dekh lein.${basicNote}`
+      : `I searched **${ctx.docName || "your document"}** but found no passage matching that question. Try different keywords, or open Document Intelligence for the full summary.${basicNote}`;
   }
 
   for (const [k, v] of Object.entries(CODING_NOTES)) if (low.includes(k)) return v + basicNote;
 
   if (cls.intent === "research")
-    return `That's a research task. Open **Deep Research** (or set the agent selector to Research) and I'll search the live web, read real sources and build a cited report — that works fully in Basic mode.${basicNote}`;
+    return urdu
+      ? `Ye research wala kaam hai. **Deep Research** kholein, main live web par search karke asal sources parhunga aur citations ke saath report bana dunga. Ye Basic mode mein bhi poori tarah kaam karta hai.${basicNote}`
+      : `That's a research task. Open **Deep Research** and I'll search the live web, read real sources and build a cited report — that works fully in Basic mode.${basicNote}`;
   if (cls.intent === "browser")
-    return `That's a browser task. Open **Browser Agent** (or set the agent selector to Browser) and I'll drive a real Chromium session with a visible plan, screenshots and approval gates.${basicNote}`;
+    return urdu
+      ? `Ye browser wala kaam hai. **Browser Agent** kholein, main asal Chromium session chala kar plan, screenshots aur approval gates ke saath ye kaam kar dunga.${basicNote}`
+      : `That's a browser task. Open **Browser Agent** and I'll drive a real Chromium session with a visible plan, screenshots and approval gates.${basicNote}`;
   if (cls.intent === "coding")
-    return `I can work on that in the **Coding Agent** workspace — real files, diff preview before applying, and an allowlisted terminal for tests. For free-form code generation and explanation, the OpenRouter key unlocks the full model.${basicNote}`;
+    return urdu
+      ? `Main is par **Coding Agent** workspace mein kaam kar sakta hoon — asal files, apply karne se pehle diff preview, aur tests ke liye mehfooz terminal. Free-form code likhne aur samjhane ke liye OpenRouter key se poora model khul jata hai.${basicNote}`
+      : `I can work on that in the **Coding Agent** workspace — real files, diff preview before applying, and an allowlisted terminal for tests. For free-form code generation, the OpenRouter key unlocks the full model.${basicNote}`;
   if (cls.intent === "creative")
-    return `Open **Creative Studio** for drafting, rewriting and brainstorming tools. In Basic mode those use structured local templates; with the OpenRouter key they become full AI generation.${basicNote}`;
+    return urdu
+      ? `**Creative Studio** kholein, wahan draft, rewrite aur brainstorm ke tools mojood hain. Basic mode mein ye structured local templates use karte hain; OpenRouter key ke saath ye poori AI generation ban jati hai.${basicNote}`
+      : `Open **Creative Studio** for drafting, rewriting and brainstorming tools. In Basic mode those use structured local templates; with the OpenRouter key they become full AI generation.${basicNote}`;
 
   return urdu
-    ? `Samajh gaya — ye **${cls.intent}** type ki request hai (${cls.complexity} complexity). Is sawal ka full AI jawab dene ke liye mujhe OpenRouter model chahiye, jo abhi configured nahi hai. Main fake jawab nahi dunga.\n\nTab tak main ye real kaam kar sakta hoon: Browser Agent, Deep Research (real sources), Document analysis, Coding workspace, calculations (maslan "calculate 45*12+7"), aur Memory.${basicNote}`
-    : `Understood — classified as a **${cls.intent}** request (${cls.complexity} complexity). A full AI answer needs the OpenRouter model, which isn't configured yet, and I won't fake one.\n\nMeanwhile I can do real work right now: Browser Agent, Deep Research with real sources, document analysis, the coding workspace, calculations (try "calculate 45*12+7"), and memory.${basicNote}`;
+    ? `Samajh gaya. Is sawal ka mukammal AI jawab dene ke liye mujhe OpenRouter model chahiye, jo abhi configured nahi hai, aur main jhoota jawab nahi dunga.\n\nTab tak main ye asal kaam kar sakta hoon: Browser Agent chala sakta hoon, Deep Research se asal sources ke saath report bana sakta hoon, document parh kar khulasa de sakta hoon, Coding workspace mein files par kaam kar sakta hoon, hisaab kar sakta hoon (maslan "calculate 45*12+7") aur aap ki baatein yaad rakh sakta hoon.${basicNote}`
+    : language === "urdu"
+      ? `سمجھ گیا۔ اس سوال کا مکمل AI جواب دینے کے لیے مجھے OpenRouter model درکار ہے جو ابھی منسلک نہیں ہے، اور میں جھوٹا جواب نہیں دوں گا۔ تب تک میں Browser Agent، Deep Research، دستاویز کا تجزیہ، Coding workspace، حساب کتاب اور Memory کا اصل کام کر سکتا ہوں۔${basicNote}`
+      : `Understood. A full AI answer needs the OpenRouter model, which isn't configured yet, and I won't fake one.\n\nMeanwhile I can do real work right now: drive the Browser Agent, run Deep Research with real sources, analyze documents, work in the coding workspace, calculate (try "calculate 45*12+7"), and remember things for you.${basicNote}`;
 }

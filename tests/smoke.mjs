@@ -4,6 +4,7 @@
  */
 import { detectBlock, searchUrl, normalizeEngine, otherEngine } from "../lib/search-utils.mjs";
 import { parseFence, detectLanguage } from "../lib/code-utils.mjs";
+import { detectLanguage as detectLang, parseLanguageInstruction, parseLengthInstruction, resolveLanguage } from "../lib/language.mjs";
 
 const BASE = process.env.BASE_URL || "http://localhost:3417";
 let pass = 0, fail = 0;
@@ -55,6 +56,50 @@ for (const [info, code, want] of [
   ["", "just some plain words here", "Code"],
 ]) check(`code label ${info || "(auto)"} -> ${want}`, parseFence(info, code).label === want, JSON.stringify(parseFence(info, code)));
 check("detectLanguage tsx", detectLanguage("export const A = () => <div className=\"x\" />;") === "tsx");
+
+
+// unit: language detection + explicit instructions + preference (round 3)
+for (const [msg, want] of [
+  ["english roman mein bat kro", "roman-urdu"],
+  ["abe english roman mein bat kr", "roman-urdu"],
+  ["Explain React in English.", "en"],
+  ["Explain this in English", "en"],
+  ["Ab Urdu script mein jawab do.", "urdu"],
+  ["Urdu mein samjhao", "urdu"],
+  ["Wapas Roman Urdu mein baat karo.", "roman-urdu"],
+  ["Roman Urdu mein samjhao", "roman-urdu"],
+]) check(`explicit language "${msg}" -> ${want}`, parseLanguageInstruction(msg) === want, String(parseLanguageInstruction(msg)));
+for (const [msg, want] of [
+  ["React kya hota hai?", "roman-urdu"],
+  ["Tum kya kya kar sakte ho?", "roman-urdu"],
+  ["Aur is ke faide kya hain?", "roman-urdu"],
+  ["What is React?", "en"],
+  ["مجھے React سمجھاؤ", "urdu"],
+  ["मुझे React समझाओ", "hindi"],
+]) check(`detect language "${msg}" -> ${want}`, detectLang(msg).language === want, JSON.stringify(detectLang(msg)));
+check("length instruction short", parseLengthInstruction("Short answer do.") === "short");
+check("length instruction detail", parseLengthInstruction("Ab detail mein samjhao.") === "detail");
+// preference sequence: Muhammad's 10 scenarios, language resolution layer
+{
+  const seq = [
+    ["english roman mein bat kro", "roman-urdu"], ["abe english roman mein bat kr", "roman-urdu"],
+    ["React kya hota hai?", "roman-urdu"], ["Explain React in English.", "en"],
+    ["Ab Urdu script mein jawab do.", "urdu"], ["Wapas Roman Urdu mein baat karo.", "roman-urdu"],
+    ["Tum kya kya kar sakte ho?", "roman-urdu"], ["Short answer do.", "roman-urdu"],
+    ["Ab detail mein samjhao.", "roman-urdu"], ["Aur is ke faide kya hain?", "roman-urdu"],
+  ];
+  let pref = ""; let ok = true; const trace = [];
+  for (const [msg, want] of seq) {
+    const r = resolveLanguage({ message: msg, conversationPreference: pref });
+    if (r.preference) pref = r.preference;
+    trace.push(`${msg}->${r.language}`);
+    if (r.language !== want) ok = false;
+  }
+  check("language preference sequence (10 scenarios)", ok, trace.join(" | "));
+  // English technical terms must not flip a Roman Urdu preference
+  const r2 = resolveLanguage({ message: "What about React hooks and state management?", conversationPreference: "roman-urdu" });
+  check("english tech terms keep roman urdu preference", r2.language === "roman-urdu", JSON.stringify(r2));
+}
 
 // routes: workspace-first, real auth pages, no 404s (round 2)
 async function page(path) {
@@ -115,6 +160,20 @@ c = await chat("what do you remember?");
 check("memory recall in chat", c.full.includes("very short answers"), c.full.slice(0, 160));
 c = await chat("mujhe batao tum kya kar sakte ho");
 check("roman urdu understood", c.meta?.language === "roman-urdu", JSON.stringify(c.meta));
+
+
+// language preference persists across turns in one conversation (round 3)
+c = await chat("english roman mein bat kro");
+const langConv = c.meta?.conversationId;
+check("explicit roman urdu instruction honored", c.meta?.language === "roman-urdu", JSON.stringify(c.meta));
+c = await chat("What about React hooks?", { conversationId: langConv });
+check("follow-up keeps roman urdu preference", c.meta?.language === "roman-urdu", JSON.stringify(c.meta));
+c = await chat("Tum kya kya kar sakte ho?", { conversationId: langConv });
+check("capabilities answer in roman urdu, real modules", c.meta?.language === "roman-urdu" && /Browser Agent/.test(c.full) && !/jawab dene aur topics clear/.test(c.full), c.full.slice(0, 200));
+c = await chat("Explain React in English.", { conversationId: langConv });
+check("explicit switch to english", c.meta?.language === "en", JSON.stringify(c.meta));
+c = await chat("Ab Urdu script mein jawab do.", { conversationId: langConv });
+check("explicit switch to urdu script", c.meta?.language === "urdu" && /[\u0600-\u06FF]/.test(c.full), c.full.slice(0, 160));
 
 // conversations CRUD
 r = await req("conversations");

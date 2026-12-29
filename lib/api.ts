@@ -1,6 +1,8 @@
 import { loadDB, mutate, uid, now, logActivity, getSettings, type User } from "./store";
 import { register, login, guestUser, createSession, sessionCookie, clearCookie, userFromRequest, publicUser, rateLimit } from "./auth";
-import { classify, routeModel, hasAIKey, systemPrompt, streamOpenRouter, basicAnswer, maxTokensFor } from "./ai";
+import { classify, routeModel, hasAIKey, streamOpenRouter, basicAnswer, maxTokensFor } from "./ai";
+import { buildChatSystemPrompt, buildCodingAssistPrompt, buildResearchSynthesisPrompt, buildDocumentQaPrompt, buildCreativePrompt } from "./prompts";
+import { resolveLanguage, parseLengthInstruction, type LanguageId } from "./language";
 import { MODELS, INTEGRATIONS, PROVIDERS, TOOLS } from "./registry";
 import { runResearch } from "./research";
 import { parseDocument, summarize, answerFromDoc, MAX_FILE } from "./documents";
@@ -130,7 +132,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
           try {
             let out = "";
             for await (const chunk of streamOpenRouter({ model: "openrouter/free", temperature: 0.4, maxTokens: 2500, messages: [
-              { role: "system", content: "Synthesize ONLY from the provided findings. Keep [n] citations. Never add facts not present." },
+              { role: "system", content: buildResearchSynthesisPrompt(resolveLanguage({ message: query, userPreference: getSettings(user.id).language }).language) },
               { role: "user", content: `Question: ${query}\n\nFindings:\n${r.findings.join("\n")}` },
             ] })) out += chunk;
             synthesis = out;
@@ -175,8 +177,9 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
       const code = body.path ? (() => { try { return readFile(user.id, str(body.path, 300)); } catch { return ""; } })() : str(body.code, 20000);
       if (hasAIKey()) {
         let out = "";
-        for await (const c of streamOpenRouter({ model: routeModel("coding", "medium", getSettings(user.id).defaultModel), temperature: 0.4, maxTokens: 8000, messages: [
-          { role: "system", content: "You are the NEXORA Coding Agent, a senior engineer. Give complete, runnable code — never fragments or placeholders when full code is asked. Label each file in its code fence (```tsx:path/to/file.tsx), include imports and error/loading states, explain key decisions briefly, and end with how to run/verify. Show diffs as code blocks when editing." },
+        const assistLang = resolveLanguage({ message: prompt, userPreference: getSettings(user.id).language }).language;
+        for await (const c of streamOpenRouter({ model: routeModel("coding", "medium", getSettings(user.id).defaultModel, assistLang), temperature: 0.4, maxTokens: 8000, messages: [
+          { role: "system", content: buildCodingAssistPrompt(assistLang) },
           { role: "user", content: `${prompt}\n\nFile: ${body.path || "(none)"}\n\`\`\`\n${code.slice(0, 12000)}\n\`\`\`` },
         ] })) out += c;
         return json({ answer: out, mode: "ai" });
@@ -211,7 +214,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
         if (hasAIKey() && doc.text) {
           let out = "";
           for await (const c of streamOpenRouter({ model: "openrouter/free", temperature: 0.3, maxTokens: 2500, messages: [
-            { role: "system", content: "Answer ONLY from the document. If it is not in the document, say so plainly." },
+            { role: "system", content: buildDocumentQaPrompt(resolveLanguage({ message: q, userPreference: getSettings(user.id).language }).language) },
             { role: "user", content: `Document "${doc.name}":\n${doc.text.slice(0, 24000)}\n\nQuestion: ${q}` },
           ] })) out += c;
           return json({ answer: out, mode: "ai" });
@@ -229,15 +232,9 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
       let content = ""; let mode = "basic";
       if (hasAIKey()) {
         mode = "ai";
-        const sys: Record<string, string> = {
-          draft: "Write a polished draft from the brief. Use markdown structure.",
-          rewrite: "Rewrite the text: clearer, stronger, same meaning. Return only the rewrite plus 3 bullet notes on changes.",
-          brainstorm: "Generate 10 distinct, concrete ideas with one-line rationale each.",
-          prompt: "Improve this prompt for an AI model: return the improved prompt, then explain the changes briefly.",
-          script: "Write a short-form video script with hook, scenes and CTA.",
-        };
-        for await (const c of streamOpenRouter({ model: "openrouter/free", temperature: 0.8, maxTokens: 4000, messages: [
-          { role: "system", content: sys[tool] || sys.draft }, { role: "user", content: prompt },
+        const creativeLang = resolveLanguage({ message: prompt, userPreference: getSettings(user.id).language }).language;
+        for await (const c of streamOpenRouter({ model: routeModel("creative", "medium", getSettings(user.id).defaultModel, creativeLang), temperature: 0.8, maxTokens: 4000, messages: [
+          { role: "system", content: buildCreativePrompt(tool, creativeLang) }, { role: "user", content: prompt },
         ] })) content += c;
       } else {
         content = basicCreative(tool, prompt);
@@ -282,7 +279,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
     if (route === "settings" && method === "PATCH") {
       const s = getSettings(user.id);
       await mutate(() => {
-        for (const k of ["density", "motion", "accent", "defaultModel", "customModel", "searchEngine", "displayName"] as const)
+        for (const k of ["density", "motion", "accent", "defaultModel", "customModel", "searchEngine", "displayName", "language"] as const)
           if (body[k] !== undefined) s[k] = str(body[k], 160);
         if (body.temperature !== undefined) s.temperature = Math.min(2, Math.max(0, Number(body.temperature) || 0.7));
         if (body.browserHeadless !== undefined) s.browserHeadless = !!body.browserHeadless;
@@ -370,7 +367,17 @@ async function chatStream(user: User, body: Record<string, unknown>): Promise<Re
   }
   const agent = str(body.agent, 40) || conv.agent || "auto";
   const cls = classify(message);
-  const model = routeModel(cls.intent, cls.complexity, str(body.model, 120) || settings.customModel || settings.defaultModel);
+  // Persistent language preference: explicit instruction > conversation > user default > detected.
+  const lang = resolveLanguage({ message, conversationPreference: conv.language || "", userPreference: settings.language || "" });
+  const length = parseLengthInstruction(message);
+  if (lang.preference) {
+    const pref = lang.preference;
+    await mutate(() => {
+      conv!.language = pref;
+      if (lang.source === "explicit") settings.language = pref; // user-level default follows explicit choice
+    });
+  }
+  const model = routeModel(cls.intent, cls.complexity, str(body.model, 120) || settings.customModel || settings.defaultModel, lang.language);
   const memories = settings.memoryEnabled ? db.memories.filter((m) => m.userId === user.id).slice(0, 12).map((m) => m.text) : [];
 
   // remember-command is real local work in every mode
@@ -383,7 +390,7 @@ async function chatStream(user: User, body: Record<string, unknown>): Promise<Re
   const stream = new ReadableStream({
     async start(controller) {
       const send = (obj: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`));
-      const meta = { intent: cls.intent, complexity: cls.complexity, language: cls.language, model, agent, mode: hasAIKey() ? "ai" : "basic", conversationId: conv!.id };
+      const meta = { intent: cls.intent, complexity: cls.complexity, language: lang.language, languageSource: lang.source, model, agent, mode: hasAIKey() ? "ai" : "basic", conversationId: conv!.id };
       send({ type: "meta", ...meta });
       let full = "";
       try {
@@ -392,7 +399,11 @@ async function chatStream(user: User, body: Record<string, unknown>): Promise<Re
           if (/(password|api[_-]?key|secret|token)/i.test(text)) full = "I never store passwords, keys or secrets in memory — that was not saved.";
           else {
             await mutate((d) => { d.memories.unshift({ id: uid(), userId: user.id, text, kind: "instruction", createdAt: now(), updatedAt: now() }); logActivity(user.id, "memory", "Memory saved from chat"); });
-            full = cls.language === "roman-urdu" ? `Yaad kar liya: **${text}**\n\nSettings → Memory mein kabhi bhi review/edit/delete kar sakte ho.` : `Saved to memory: **${text}**\n\nYou can review, edit or delete it anytime in Settings → Memory.`;
+            full = lang.language === "roman-urdu" || lang.language === "hinglish"
+              ? `Yaad kar liya: **${text}**\n\nAap isay Settings → Memory mein kabhi bhi dekh, badal ya delete kar sakte hain.`
+              : lang.language === "urdu"
+                ? `یاد کر لیا: **${text}**\n\nآپ اسے Settings → Memory میں کبھی بھی دیکھ، بدل یا حذف کر سکتے ہیں۔`
+                : `Saved to memory: **${text}**\n\nYou can review, edit or delete it anytime in Settings → Memory.`;
           }
           send({ type: "chunk", text: full });
         } else if (agent === "research" || (agent === "auto" && cls.intent === "research" && /^(research|investigate|deep research)/i.test(message))) {
@@ -409,14 +420,14 @@ async function chatStream(user: User, body: Record<string, unknown>): Promise<Re
           full = `## Browser Agent result\n\n${result}\n\nOpen **Browser Agent** to see the live screenshot, timeline and controls.`;
           send({ type: "chunk", text: full });
         } else if (hasAIKey()) {
-          const history = conv!.messages.slice(-16).map((m) => ({ role: m.role, content: m.content }));
+          const history = conv!.messages.slice(-20).map((m) => ({ role: m.role, content: m.content }));
           const docCtx = Array.isArray(body.documentIds) && body.documentIds.length
             ? db.documents.filter((d) => d.userId === user.id && (body.documentIds as string[]).includes(d.id)).map((d) => `Document "${d.name}":\n${d.text.slice(0, 12000)}`).join("\n\n")
             : "";
           for await (const chunk of streamOpenRouter({
-            model, temperature: settings.temperature, maxTokens: maxTokensFor(cls.intent, cls.complexity),
+            model, temperature: settings.temperature, maxTokens: maxTokensFor(cls.intent, cls.complexity, length),
             messages: [
-              { role: "system", content: systemPrompt({ name: user.name, memories, intent: cls.intent, language: cls.language }) },
+              { role: "system", content: buildChatSystemPrompt({ name: user.name, memories, intent: cls.intent, language: lang.language, length, aiConfigured: true }) },
               ...history,
               { role: "user", content: docCtx ? `${docCtx}\n\n---\n${message}` : message },
             ],
@@ -425,7 +436,7 @@ async function chatStream(user: User, body: Record<string, unknown>): Promise<Re
           const doc = Array.isArray(body.documentIds) && body.documentIds.length
             ? db.documents.find((d) => d.userId === user.id && (body.documentIds as string[]).includes(d.id))
             : undefined;
-          full = basicAnswer(message, { name: user.name, memories, docText: doc?.text, docName: doc?.name });
+          full = basicAnswer(message, { name: user.name, memories, docText: doc?.text, docName: doc?.name, language: lang.language });
           // stream in word groups for a real streaming feel
           const parts = full.split(/(?<=\s)/);
           for (let i = 0; i < parts.length; i += 6) { send({ type: "chunk", text: parts.slice(i, i + 6).join("") }); await new Promise((r) => setTimeout(r, 12)); }

@@ -16,7 +16,7 @@ export const now = () => new Date().toISOString();
 export interface User { id: string; name: string; email: string; passHash: string; salt: string; guest?: boolean; createdAt: string; }
 export interface Session { id: string; userId: string; tokenHash: string; createdAt: string; expiresAt: string; label: string; }
 export interface Message { id: string; role: "user" | "assistant" | "system"; content: string; createdAt: string; meta?: Record<string, unknown>; feedback?: "up" | "down"; }
-export interface Conversation { id: string; userId: string; title: string; messages: Message[]; model: string; agent: string; createdAt: string; updatedAt: string; }
+export interface Conversation { id: string; userId: string; title: string; messages: Message[]; model: string; agent: string; language?: string; createdAt: string; updatedAt: string; }
 export interface TaskStep { id: string; title: string; status: "pending" | "running" | "done" | "failed" | "awaiting-approval"; detail?: string; at: string; }
 export interface AgentTask { id: string; userId: string; kind: string; title: string; status: string; steps: TaskStep[]; result?: string; createdAt: string; updatedAt: string; }
 export interface Project { id: string; userId: string; name: string; description: string; status: string; color: string; createdAt: string; updatedAt: string; }
@@ -25,7 +25,7 @@ export interface Memory { id: string; userId: string; text: string; kind: string
 export interface ResearchReport { id: string; userId: string; query: string; depth: string; sources: { title: string; url: string; snippet: string; accessible: boolean; excerpt?: string }[]; findings: string[]; comparison: string; limitations: string; conclusion: string; synthesis: string; createdAt: string; }
 export interface DocRecord { id: string; userId: string; name: string; mime: string; size: number; kind: string; text: string; summary: string; table?: string[][]; meta: Record<string, unknown>; createdAt: string; }
 export interface Activity { id: string; userId: string; text: string; kind: string; at: string; }
-export interface Settings { userId: string; density: string; motion: string; accent: string; defaultModel: string; customModel: string; temperature: number; searchEngine: string; browserHeadless: boolean; memoryEnabled: boolean; displayName: string; }
+export interface Settings { userId: string; density: string; motion: string; accent: string; defaultModel: string; customModel: string; temperature: number; searchEngine: string; browserHeadless: boolean; memoryEnabled: boolean; displayName: string; language: string; }
 
 export interface DB {
   users: User[]; sessions: Session[]; conversations: Conversation[]; tasks: AgentTask[];
@@ -81,7 +81,7 @@ export function logActivity(userId: string, kind: string, text: string) {
 }
 
 export function defaultSettings(userId: string, displayName = ""): Settings {
-  return { userId, density: "comfortable", motion: "full", accent: "emerald", defaultModel: "openrouter/free", customModel: "", temperature: 0.7, searchEngine: "bing", browserHeadless: true, memoryEnabled: true, displayName };
+  return { userId, density: "comfortable", motion: "full", accent: "emerald", defaultModel: "openrouter/free", customModel: "", temperature: 0.7, searchEngine: "bing", browserHeadless: true, memoryEnabled: true, displayName, language: "" };
 }
 
 export function getSettings(userId: string): Settings {
