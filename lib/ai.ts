@@ -70,7 +70,7 @@ export async function* streamOpenRouter(opts: {
 }): AsyncGenerator<string> {
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw new Error("OPENROUTER_API_KEY is not configured");
-  const chain = [...new Set([opts.model, ...FALLBACK_CHAIN])];
+  const chain = [...new Set([opts.model, "openrouter/free"])]; // short chain: serverless time budget
   let lastErr = "";
   // Free-tier providers occasionally return 200 with an empty stream under
   // rate pressure; one full-chain retry with backoff clears most of those.
@@ -87,7 +87,7 @@ export async function* streamOpenRouter(opts: {
           "X-Title": "NEXORA AI",
         },
         body: JSON.stringify({ model, messages: opts.messages, temperature: opts.temperature, stream: true, max_tokens: opts.maxTokens ?? 3500 }),
-        signal: opts.signal,
+        signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(45000)]) : AbortSignal.timeout(45000),
       });
       if (!res.ok || !res.body) { lastErr = `Provider returned ${res.status}`; continue; }
       const reader = res.body.getReader();

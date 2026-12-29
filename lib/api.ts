@@ -427,7 +427,7 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
             ? db.documents.filter((d) => d.userId === user.id && (body.documentIds as string[]).includes(d.id)).map((d) => `Document "${d.name}":\n${d.text.slice(0, 12000)}`).join("\n\n")
             : "";
           for await (const chunk of streamOpenRouter({
-            model, temperature: settings.temperature, maxTokens: maxTokensFor(cls.intent, cls.complexity, length),
+            model, temperature: (cls.intent === "conversation" || cls.intent === "technical") ? Math.min(settings.temperature, 0.45) : settings.temperature, maxTokens: maxTokensFor(cls.intent, cls.complexity, length),
             messages: [
               { role: "system", content: buildChatSystemPrompt({ name: user.name, memories, intent: cls.intent, language: lang.language, length, aiConfigured: true }) },
               ...history,
