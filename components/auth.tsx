@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
-import { Globe, Telescope, ShieldCheck, Zap, Eye, EyeOff, ArrowRight, Sparkles, Check, AlertCircle, User, Mail, Lock, ArrowLeft } from "lucide-react";
+import { Globe, Telescope, ShieldCheck, Zap, Eye, EyeOff, ArrowRight, Sparkles, Check, AlertCircle, User, Mail, Lock, ArrowLeft, KeyRound, RefreshCw } from "lucide-react";
 import gsap from "gsap";
 import { api, type UserInfo } from "@/lib/client";
 import { Emblem, Spinner, useToast } from "./ui";
@@ -131,12 +131,58 @@ function strengthOf(pw: string): { score: number; label: string } {
 
 const emailOk = (e: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e.trim());
 
+export function StrengthMeter({ password }: { password: string }) {
+  const strength = strengthOf(password);
+  if (!password) return null;
+  return (
+    <div className="strength gs-anim" aria-live="polite">
+      <div className="strength-track">
+        {[0, 1, 2, 3, 4].map((i) => (
+          <span key={i} className={`strength-seg ${i < strength.score ? `on s${strength.score}` : ""}`} />
+        ))}
+      </div>
+      <span className="strength-label">{strength.label}</span>
+      {strength.score >= 3 && <Check size={13} color="var(--emerald)" />}
+    </div>
+  );
+}
+
+/** 6-box one-time-code input: paste support, auto-advance, shake on error. */
+export function CodeBoxes({ digits, setDigits, error, shake }: {
+  digits: string[]; setDigits: (d: string[]) => void; error?: string; shake?: boolean;
+}) {
+  const inputs = useRef<(HTMLInputElement | null)[]>([]);
+  const setDigit = (i: number, v: string) => {
+    const clean = v.replace(/\D/g, "");
+    const next = [...digits];
+    if (!clean) { next[i] = ""; setDigits(next); return; }
+    clean.slice(0, 6 - i).split("").forEach((d, k) => { next[i + k] = d; });
+    setDigits(next);
+    inputs.current[Math.min(5, i + clean.length)]?.focus();
+  };
+  return (
+    <div className={`code-boxes ${shake ? "shake" : ""}`} onPaste={(e) => {
+      const text = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+      if (text) { e.preventDefault(); setDigit(0, text); }
+    }}>
+      {digits.map((d, i) => (
+        <input key={i} ref={(el) => { inputs.current[i] = el; }}
+          className={`code-box ${d ? "filled" : ""} ${error ? "has-error" : ""}`}
+          value={d} inputMode="numeric" autoComplete={i === 0 ? "one-time-code" : "off"}
+          aria-label={`Digit ${i + 1} of 6`}
+          onChange={(e) => setDigit(i, e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Backspace" && !digits[i] && i > 0) inputs.current[i - 1]?.focus(); }} />
+      ))}
+    </div>
+  );
+}
+
 export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
-  mode: "login" | "signup";
+  mode: "login" | "signup" | "forgot";
   aiConfigured: boolean;
   onAuth: (u: UserInfo) => void;
   goWorkspace: () => void;
-  goAuth: (m: "login" | "signup") => void;
+  goAuth: (m: "login" | "signup" | "forgot") => void;
 }) {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -146,6 +192,20 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState("");
+  const [resetStep, setResetStep] = useState<1 | 2>(1);
+  const [digits, setDigits] = useState<string[]>(Array(6).fill(""));
+  const [shake, setShake] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search).get("email");
+    if (q) setEmail(q);
+  }, []);
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const iv = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(iv);
+  }, [cooldown > 0]);
   const toast = useToast();
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -185,6 +245,41 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
     setBusy("");
   };
 
+  const sendResetCode = async () => {
+    setFormError(""); setNotice("");
+    if (!emailOk(email)) { setErrors({ email: "Enter a valid email address." }); return; }
+    setErrors({});
+    setBusy("forgot");
+    try {
+      const r = await api<{ message: string; emailConfigured: boolean }>("auth/forgot-password", { body: { email } });
+      if (!r.emailConfigured) setFormError("Email sending is not configured yet on this deployment, so a reset code cannot be sent right now.");
+      else { setNotice(r.message); setResetStep(2); setCooldown(60); }
+    } catch (err) { setFormError((err as Error).message); }
+    setBusy("");
+  };
+
+  const submitReset = async () => {
+    setFormError("");
+    const code = digits.join("");
+    const e: Record<string, string> = {};
+    if (code.length !== 6) e.code = "Enter the 6-digit code from your email.";
+    if (password.length < 6) e.password = "Password must be at least 6 characters.";
+    if (confirm !== password) e.confirm = "Passwords do not match.";
+    setErrors(e);
+    if (Object.keys(e).length) return;
+    setBusy("reset");
+    try {
+      await api("auth/reset-password", { body: { email, code, newPassword: password } });
+      toast("Password updated — sign in with your new password");
+      setPassword(""); setConfirm(""); setDigits(Array(6).fill("")); setResetStep(1); setNotice("");
+      goAuth("login");
+    } catch (err) {
+      setFormError((err as Error).message);
+      setShake(true); setTimeout(() => setShake(false), 500);
+    }
+    setBusy("");
+  };
+
   const guest = async () => {
     setBusy("guest"); setFormError("");
     try {
@@ -213,24 +308,44 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
               <div className="brand-tag">BEYOND BOUNDARIES</div>
             </div>
           </div>
-          <h2 className="auth-title">{mode === "signup" ? "Create your account" : "Welcome back"}</h2>
+          <h2 className="auth-title">{mode === "signup" ? "Create your account" : mode === "forgot" ? "Reset your password" : "Welcome back"}</h2>
           <p className="auth-subtitle">
             {mode === "signup"
               ? "Your conversations, memory, projects and agent tasks — private to you. We will email a 6-digit code to verify your address."
-              : "Sign in to your intelligent workspace."}
+              : mode === "forgot"
+                ? resetStep === 1
+                  ? "Enter your account email and we will send a 6-digit reset code. It expires in 10 minutes."
+                  : `Enter the code sent to ${email} and choose a new password.`
+                : "Sign in to your intelligent workspace."}
           </p>
 
-          <form noValidate onSubmit={(e) => { e.preventDefault(); submit(); }}>
+          <form noValidate onSubmit={(e) => { e.preventDefault(); if (mode === "forgot") { resetStep === 1 ? sendResetCode() : submitReset(); } else submit(); }}>
             <div className="auth-fields">
+              {mode === "forgot" && resetStep === 2 && (
+                <>
+                  {notice && <div className="auth-success" role="status"><Check size={16} style={{ flexShrink: 0, marginTop: 1 }} /><span>{notice}</span></div>}
+                  <CodeBoxes digits={digits} setDigits={setDigits} error={errors.code} shake={shake} />
+                  {errors.code && <p className="field-error" role="alert" style={{ textAlign: "center", marginTop: -8 }}>{errors.code}</p>}
+                  <PasswordInput id="auth-new-password" label="New password" value={password} onChange={setPassword}
+                    error={errors.password} autoComplete="new-password" placeholder="Minimum 6 characters" />
+                  <StrengthMeter password={password} />
+                  <PasswordInput id="auth-confirm" label="Confirm new password" value={confirm} onChange={setConfirm}
+                    error={errors.confirm} autoComplete="new-password" placeholder="Repeat your new password" />
+                </>
+              )}
               {mode === "signup" && (
                 <AuthInput id="auth-name" label="Full name" icon={User} error={errors.name}
                   inputProps={{ value: name, placeholder: "Muhammad Ibsam", autoComplete: "name", autoFocus: true, onChange: (e) => setName(e.target.value) }} />
               )}
+              {!(mode === "forgot" && resetStep === 2) && (
               <AuthInput id="auth-email" label="Email address" icon={Mail} error={errors.email}
-                inputProps={{ type: "email", value: email, placeholder: "you@example.com", autoComplete: "email", autoFocus: mode === "login", onChange: (e) => setEmail(e.target.value) }} />
+                inputProps={{ type: "email", value: email, placeholder: "you@example.com", autoComplete: "email", autoFocus: mode !== "signup", onChange: (e) => setEmail(e.target.value) }} />
+              )}
+              {mode !== "forgot" && (
               <PasswordInput id="auth-password" label="Password" value={password} onChange={setPassword}
                 error={errors.password} autoComplete={mode === "signup" ? "new-password" : "current-password"}
                 placeholder={mode === "signup" ? "Minimum 6 characters" : "Your password"} />
+              )}
               {mode === "signup" && password.length > 0 && (
                 <div className="strength gs-anim" aria-live="polite">
                   <div className="strength-track">
@@ -247,16 +362,36 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
                   error={errors.confirm} autoComplete="new-password" placeholder="Repeat your password" />
               )}
               {mode === "login" && (
-                <label className="auth-remember gs-anim">
-                  <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                  <span className="auth-check" aria-hidden>{remember && <Check size={12} />}</span>
-                  Remember me for 30 days
-                </label>
+                <div className="auth-row-between gs-anim">
+                  <label className="auth-remember">
+                    <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                    <span className="auth-check" aria-hidden>{remember && <Check size={12} />}</span>
+                    Remember me for 30 days
+                  </label>
+                  <button type="button" className="auth-forgot" onClick={() => { setFormError(""); setResetStep(1); goAuth("forgot"); }}>
+                    Forgot password?
+                  </button>
+                </div>
               )}
               <AuthErrorMessage text={formError} />
-              <AuthButton busy={busy === mode} onClick={submit}>
-                {mode === "signup" ? "Create account" : "Sign in"}
-              </AuthButton>
+              {mode === "forgot" ? (
+                <AuthButton busy={busy === "forgot" || busy === "reset"} onClick={resetStep === 1 ? sendResetCode : submitReset}>
+                  {resetStep === 1 ? "Send reset code" : "Set new password"}
+                </AuthButton>
+              ) : (
+                <AuthButton busy={busy === mode} onClick={submit}>
+                  {mode === "signup" ? "Create account" : "Sign in"}
+                </AuthButton>
+              )}
+              {mode === "forgot" && resetStep === 2 && (
+                <p className="verify-resend" style={{ textAlign: "center" }}>
+                  Didn&apos;t get the code?{" "}
+                  <button type="button" disabled={cooldown > 0 || !!busy}
+                    onClick={async () => { setCooldown(60); try { await api("auth/forgot-password", { body: { email } }); toast("If an account exists, a new code was sent"); } catch (err) { setFormError((err as Error).message); } }}>
+                    <RefreshCw size={13} style={{ verticalAlign: -2 }} /> {cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
+                  </button>
+                </p>
+              )}
             </div>
           </form>
 
@@ -266,7 +401,9 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
             Continue in Guest Workspace
           </button>
           <p className="auth-switch gs-anim">
-            {mode === "signup" ? (
+            {mode === "forgot" ? (
+              <><KeyRound size={14} style={{ verticalAlign: -2 }} /> Remembered it? <button type="button" onClick={() => goAuth("login")}>Back to sign in</button></>
+            ) : mode === "signup" ? (
               <>Already have an account? <button type="button" onClick={() => goAuth("login")}>Sign in</button></>
             ) : (
               <>New to NEXORA? <button type="button" onClick={() => goAuth("signup")}>Create account</button></>

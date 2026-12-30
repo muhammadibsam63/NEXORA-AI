@@ -52,14 +52,15 @@ export const VIEW_ROUTES: Record<View, string> = {
   creative: "/creative", documents: "/documents", projects: "/projects", library: "/library",
   tasks: "/tasks", integrations: "/integrations", activity: "/activity", settings: "/settings", memory: "/memory",
 };
-export type Route = View | "login" | "signup";
+export type Route = View | "login" | "signup" | "forgot";
 export function routeFromPath(path: string): Route {
   if (path === "/login") return "login";
   if (path === "/signup") return "signup";
+  if (path === "/forgot-password") return "forgot";
   const found = (Object.entries(VIEW_ROUTES) as [View, string][]).find(([, p]) => p === path);
   return found ? found[0] : "home";
 }
-const pathFor = (r: Route) => (r === "login" ? "/login" : r === "signup" ? "/signup" : VIEW_ROUTES[r]);
+const pathFor = (r: Route) => (r === "login" ? "/login" : r === "signup" ? "/signup" : r === "forgot" ? "/forgot-password" : VIEW_ROUTES[r]);
 
 function Palette({ close, go, openConv }: { close: () => void; go: (v: View) => void; openConv: (id: string) => void }) {
   const [q, setQ] = useState("");
@@ -134,7 +135,7 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
   const [loading, setLoading] = useState(true);
   const [aiConfigured, setAiConfigured] = useState(false);
   const [route, setRoute] = useState<Route>(initialRoute);
-  const view: View = route === "login" || route === "signup" ? "home" : route;
+  const view: View = route === "login" || route === "signup" || route === "forgot" ? "home" : route;
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [palette, setPalette] = useState(false);
@@ -173,7 +174,7 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
         setAiConfigured(r.aiConfigured);
         setEmailConfigured(!!r.emailConfigured);
         if (r.user) { setUser(r.user); refreshRecent(); }
-        else if (initialRoute !== "login" && initialRoute !== "signup") {
+        else if (initialRoute !== "login" && initialRoute !== "signup" && initialRoute !== "forgot") {
           // Guest-first: workspace opens immediately, no auth wall.
           const g = await api<{ user: UserInfo }>("auth/guest", { body: {} });
           setUser(g.user); refreshRecent();
@@ -214,7 +215,7 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
     if (window.location.pathname !== p) window.history.pushState(null, "", p);
   };
   const go = (v: View) => navigate(v);
-  const goAuth = (m: "login" | "signup") => navigate(m);
+  const goAuth = (m: "login" | "signup" | "forgot") => navigate(m);
   const newChat = () => { setConvId(null); setSeed(null); setChatKey((k) => k + 1); go("chat"); };
   const openConv = (id: string) => { setConvId(id); setSeed(null); setChatKey((k) => k + 1); go("chat"); };
   const askFromHome = (text: string, attachments: Attachment[]) => {
@@ -240,8 +241,8 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
       <p style={{ color: "var(--text-muted)", fontSize: 13, letterSpacing: ".14em" }}>NEXORA AI</p>
     </div>
   );
-  if (route === "login" || route === "signup" || !user) {
-    return <AuthPage mode={route === "signup" ? "signup" : "login"} aiConfigured={aiConfigured}
+  if (route === "login" || route === "signup" || route === "forgot" || !user) {
+    return <AuthPage mode={route === "signup" ? "signup" : route === "forgot" ? "forgot" : "login"} aiConfigured={aiConfigured}
       onAuth={onAuth} goAuth={goAuth}
       goWorkspace={async () => {
         if (user) { navigate("home"); return; }

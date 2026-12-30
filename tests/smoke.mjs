@@ -7,6 +7,8 @@ import { parseFence, detectLanguage } from "../lib/code-utils.mjs";
 import { detectLanguage as detectLang, parseLanguageInstruction, parseLengthInstruction, resolveLanguage } from "../lib/language.mjs";
 import { checkEmailShape } from "../lib/email-check.mjs";
 import { makeChallenge, checkCode, checkToken, cooldownSeconds } from "../lib/verify-core.mjs";
+import crypto from "node:crypto";
+import fs from "node:fs";
 
 const BASE = process.env.BASE_URL || "http://localhost:3417";
 let pass = 0, fail = 0;
@@ -86,6 +88,19 @@ check("bad syntax rejected", checkEmailShape("not-an-email").ok === false);
   check("verify link expired rejected", checkToken(ch, "tok-abc", t0 + 11 * 60_000).expired === true);
 }
 
+// unit: password-reset challenges are purpose-separated (round 5)
+{
+  const t0 = Date.now();
+  const rv = makeChallenge({ id: "r1", userId: "u9", email: "a@gmail.com", code: "654321", token: "tok-r", nowMs: t0, purpose: "password-reset" });
+  check("reset challenge carries purpose", rv.purpose === "password-reset");
+  check("reset code stored hashed only", !JSON.stringify(rv).includes("654321"));
+  check("reset wrong code attempts counted", checkCode(rv, "u9", "000000", t0 + 1000).attemptsLeft === 4);
+  check("reset correct code ok", checkCode(rv, "u9", "654321", t0 + 2000).ok === true);
+  check("reset expired code rejected", checkCode(rv, "u9", "654321", t0 + 11 * 60_000).expired === true);
+  const vv = makeChallenge({ id: "r2", userId: "u9", email: "a@gmail.com", code: "123456", token: "tok-v", nowMs: t0 });
+  check("verify challenge defaults purpose verify", vv.purpose === "verify");
+}
+
 // unit: language detection + explicit instructions + preference (round 3)
 for (const [msg, want] of [
   ["english roman mein bat kro", "roman-urdu"],
@@ -140,6 +155,8 @@ pg = await page("/login");
 check("/login premium sign-in route", pg.status === 200 && /Sign In/.test(pg.text));
 pg = await page("/signup");
 check("/signup create-account route", pg.status === 200 && /Create Account/.test(pg.text));
+pg = await page("/forgot-password");
+check("/forgot-password reset route", pg.status === 200 && /Reset Password/.test(pg.text));
 for (const p of ["/settings", "/projects", "/library", "/browser", "/research", "/coding", "/chat", "/creative", "/documents"]) {
   pg = await page(p);
   check(`route ${p} 200`, pg.status === 200, `status=${pg.status}`);
@@ -361,6 +378,88 @@ check("health reports dbMode + emailConfigured", typeof r.data.dbMode === "strin
   check("disposable signup rejected via API", r.status === 400 && /Disposable/i.test(r.data.error || ""), JSON.stringify(r.data));
   r = await req("auth/register", { body: { name: "Typo", email: "x@gmial.com", password: "secret6" } });
   check("typo signup rejected with suggestion", r.status === 400 && /gmail\.com/.test(r.data.error || ""), JSON.stringify(r.data));
+  cookie = savedCookie;
+}
+
+
+// forgot / reset / change password (round 5)
+{
+  const savedCookie = cookie; cookie = "";
+  const pEmail = `nexora.reset.${Date.now()}@gmail.com`;
+  r = await req("auth/register", { body: { name: "Reset Tester", email: pEmail, password: "oldpass6" } });
+  check("reset-flow account created", r.status === 200, JSON.stringify(r.data));
+  const sessionA = cookie;
+  // second session for the same account
+  cookie = "";
+  r = await req("auth/login", { body: { email: pEmail, password: "oldpass6" } });
+  const sessionB = cookie;
+  check("second session login", r.status === 200 && !!sessionB && sessionB !== sessionA);
+  // enumeration safety: existing vs nonexistent email -> identical response
+  cookie = "";
+  const f1 = await req("auth/forgot-password", { body: { email: pEmail } });
+  const f2 = await req("auth/forgot-password", { body: { email: `nexora.nobody.${Date.now()}@gmail.com` } });
+  check("forgot-password enumeration-safe", f1.status === 200 && f2.status === 200 &&
+    f1.data.message === f2.data.message && f1.data.sent === f2.data.sent && f1.data.ok === f2.data.ok,
+    JSON.stringify([f1.data, f2.data]));
+  check("forgot-password honest email state", "emailConfigured" in f1.data);
+  // wrong code + short password rejected without consuming correctly
+  r = await req("auth/reset-password", { body: { email: pEmail, code: "000000", newPassword: "newpass6" } });
+  check("reset wrong code rejected", r.status === 400 && /Incorrect|attempt/i.test(r.data.error || ""), JSON.stringify(r.data));
+  r = await req("auth/reset-password", { body: { email: `nexora.nobody.${Date.now()}@gmail.com`, code: "123456", newPassword: "newpass6" } });
+  check("reset unknown email same generic error", r.status === 400 && /Incorrect code/.test(r.data.error || ""), JSON.stringify(r.data));
+  // recover the real code from the local test store hash (test-only brute force)
+  const dbFile = process.env.TEST_DB_FILE || ".data/db.json";
+  let realCode = null;
+  try {
+    const db = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+    const user = db.users.find((u) => u.email === pEmail);
+    const ch = db.verifications.filter((v) => v.userId === user.id && v.purpose === "password-reset" && !v.consumedAt)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    check("reset challenge persisted hashed, purpose-tagged", !!ch && /^[0-9a-f]{64}$/.test(ch.codeHash));
+    check("email logs never contain the reset code field", db.emailLogs.every((l) => !/\b\d{6}\b/.test(l.detail || "")));
+    for (let i = 0; i < 1_000_000 && !realCode; i++) {
+      const cand = String(i).padStart(6, "0");
+      if (crypto.createHash("sha256").update(`${user.id}:${cand}`).digest("hex") === ch.codeHash) realCode = cand;
+    }
+  } catch (e) { check("reset challenge readable from test store", false, e.message); }
+  check("reset code recoverable in test store", !!realCode);
+  if (realCode) {
+    r = await req("auth/reset-password", { body: { email: pEmail, code: realCode, newPassword: "123" } });
+    check("reset short password rejected, code not consumed", r.status === 400);
+    r = await req("auth/reset-password", { body: { email: pEmail, code: realCode, newPassword: "newpass6" } });
+    check("password reset with correct code", r.status === 200 && r.data.ok === true, JSON.stringify(r.data));
+    r = await req("auth/reset-password", { body: { email: pEmail, code: realCode, newPassword: "another6" } });
+    check("reset code single-use", r.status === 400);
+    cookie = sessionA; r = await req("auth/me");
+    check("reset invalidates session A", r.data.user === null);
+    cookie = sessionB; r = await req("auth/me");
+    check("reset invalidates session B", r.data.user === null);
+    cookie = "";
+    r = await req("auth/login", { body: { email: pEmail, password: "oldpass6" } });
+    check("old password no longer works", r.status === 400);
+    r = await req("auth/login", { body: { email: pEmail, password: "newpass6" } });
+    check("new password logs in + email now verified", r.status === 200 && r.data.user?.emailVerified === true, JSON.stringify(r.data));
+    // change password (settings)
+    const sessionC = cookie; cookie = "";
+    r = await req("auth/login", { body: { email: pEmail, password: "newpass6" } });
+    const sessionD = cookie;
+    cookie = sessionC;
+    r = await req("auth/change-password", { body: { currentPassword: "wrong-one", newPassword: "finalpass6" } });
+    check("change-password wrong current rejected", r.status === 400 && /Current password is incorrect/.test(r.data.error || ""), JSON.stringify(r.data));
+    r = await req("auth/change-password", { body: { currentPassword: "newpass6", newPassword: "newpass6" } });
+    check("change-password same password rejected", r.status === 400);
+    r = await req("auth/change-password", { body: { currentPassword: "newpass6", newPassword: "finalpass6" } });
+    check("change-password succeeds", r.status === 200 && r.data.ok === true, JSON.stringify(r.data));
+    r = await req("auth/me");
+    check("change-password keeps current session", r.data.user?.email === pEmail);
+    cookie = sessionD; r = await req("auth/me");
+    check("change-password invalidates other sessions", r.data.user === null);
+    cookie = "";
+    r = await req("auth/login", { body: { email: pEmail, password: "finalpass6" } });
+    check("login with changed password", r.status === 200);
+    r = await req("auth/change-password", { body: { currentPassword: "finalpass6", newPassword: "x".repeat(7) } });
+    check("change-password works for account session", r.status === 200);
+  }
   cookie = savedCookie;
 }
 

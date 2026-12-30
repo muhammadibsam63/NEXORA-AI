@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { FolderKanban, Library as LibraryIcon, ListTodo, Activity as ActivityIcon, Brain, Plug, Settings as SettingsIcon, Plus, Trash2, Pencil, Download, Search, CheckCircle2, XCircle, Clock, AlertTriangle, ShieldCheck, User, Palette, Bot, Globe, KeyRound } from "lucide-react";
 import { api, download, fmtDate, type UserInfo } from "@/lib/client";
 import { VerifiedBadge } from "./verify";
+import { PasswordInput, StrengthMeter, AuthErrorMessage } from "./auth";
 import { PageHead, Markdown, Spinner, Empty, Modal, useToast } from "./ui";
 
 /* ---------------- Projects ---------------- */
@@ -313,6 +314,24 @@ export function Settings({ user, aiConfigured, go, onUser }: { user: UserInfo; a
   const [s, setS] = useState<SettingsData | null>(null);
   const [sessions, setSessions] = useState<{ id: string; label: string; createdAt: string; expiresAt: string }[]>([]);
   const [saving, setSaving] = useState(false);
+  const [pwCurrent, setPwCurrent] = useState("");
+  const [pwNew, setPwNew] = useState("");
+  const [pwConfirm, setPwConfirm] = useState("");
+  const [pwError, setPwError] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
+  const changePw = async () => {
+    setPwError("");
+    if (pwNew.length < 6) { setPwError("New password must be at least 6 characters."); return; }
+    if (pwConfirm !== pwNew) { setPwError("New passwords do not match."); return; }
+    setPwBusy(true);
+    try {
+      await api("auth/change-password", { body: { currentPassword: pwCurrent, newPassword: pwNew } });
+      setPwCurrent(""); setPwNew(""); setPwConfirm("");
+      toast("Password changed — other sessions signed out");
+      api<{ sessions: typeof sessions }>("sessions").then((r) => setSessions(r.sessions)).catch(() => {});
+    } catch (e) { setPwError((e as Error).message); toast((e as Error).message, "error"); }
+    setPwBusy(false);
+  };
   const toast = useToast();
   useEffect(() => {
     api<{ settings: SettingsData }>("settings").then((r) => setS(r.settings)).catch(() => {});
@@ -418,6 +437,22 @@ export function Settings({ user, aiConfigured, go, onUser }: { user: UserInfo; a
             <h2 style={{ fontSize: 17, fontWeight: 800 }}>Security</h2>
             <Row title="Password storage" desc="scrypt-hashed with per-user salt. Sessions are httpOnly cookies; only token hashes are stored."><span className="chip emerald">Protected</span></Row>
             <Row title="API keys" desc="Provider keys exist only in server environment variables — never in the browser or database."><span className="chip emerald">Server-only</span></Row>
+            <h3 style={{ fontSize: 14, margin: "18px 0 10px" }}>Change password</h3>
+            {user.guest ? (
+              <p style={{ color: "var(--text-secondary)", fontSize: 13.5, lineHeight: 1.6 }}>Guest workspaces have no password. Create an account from the sign-in screen to secure your workspace.</p>
+            ) : (
+              <div style={{ maxWidth: 440, display: "flex", flexDirection: "column", gap: 14 }}>
+                <PasswordInput id="pw-current" label="Current password" value={pwCurrent} onChange={setPwCurrent} autoComplete="current-password" placeholder="Your current password" />
+                <PasswordInput id="pw-new" label="New password" value={pwNew} onChange={setPwNew} autoComplete="new-password" placeholder="Minimum 6 characters" />
+                <StrengthMeter password={pwNew} />
+                <PasswordInput id="pw-confirm" label="Confirm new password" value={pwConfirm} onChange={setPwConfirm} autoComplete="new-password" placeholder="Repeat your new password" />
+                <AuthErrorMessage text={pwError} />
+                <button className="btn btn-primary" style={{ alignSelf: "flex-start" }} disabled={pwBusy || !pwCurrent || !pwNew} onClick={changePw}>
+                  {pwBusy ? <Spinner size={15} /> : null} Change password
+                </button>
+                <p style={{ color: "var(--text-muted)", fontSize: 12.5, lineHeight: 1.6 }}>Changing your password signs out every other session. This device stays signed in.</p>
+              </div>
+            )}
             <h3 style={{ fontSize: 14, margin: "18px 0 10px" }}>Active sessions ({sessions.length})</h3>
             {sessions.map((x) => (
               <div key={x.id} className="row-between"><div><b style={{ fontSize: 13.5 }}>{x.label}</b><p style={{ color: "var(--text-muted)", fontSize: 12 }}>Started {fmtDate(x.createdAt)} · expires {new Date(x.expiresAt).toLocaleDateString()}</p></div></div>

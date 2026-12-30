@@ -37,7 +37,7 @@ export interface DocRecord { id: string; userId: string; name: string; mime: str
 export interface Activity { id: string; userId: string; text: string; kind: string; at: string; }
 export interface Settings { userId: string; density: string; motion: string; accent: string; defaultModel: string; customModel: string; temperature: number; searchEngine: string; browserHeadless: boolean; memoryEnabled: boolean; displayName: string; language: string; }
 /** Email verification challenge. Only hashes are stored — never the code. */
-export interface Verification { id: string; userId: string; email: string; codeHash: string; tokenHash: string; expiresAt: string; attempts: number; lastSentAt: string; createdAt: string; consumedAt?: string; }
+export interface Verification { id: string; userId: string; email: string; purpose?: "verify" | "password-reset"; codeHash: string; tokenHash: string; expiresAt: string; attempts: number; lastSentAt: string; createdAt: string; consumedAt?: string; }
 /** Email send log. NEVER contains the verification code or link token. */
 export interface EmailLog { id: string; userId: string; to: string; kind: string; status: "sent" | "not-configured" | "failed"; detail: string; at: string; }
 

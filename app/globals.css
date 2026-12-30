@@ -516,3 +516,7 @@ table.data th{background:var(--surface-elevated);font-weight:700}
 .user-meta .n{display:flex;align-items:center;gap:6px}
 .user-meta .n .verified-badge{flex-shrink:0}
 .user-meta .t-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.auth-row-between{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.auth-forgot{color:var(--emerald);font-size:13.5px;font-weight:700}
+.auth-forgot:hover{text-decoration:underline}
+.auth-success{display:flex;gap:9px;align-items:flex-start;background:rgba(32,214,160,.09);border:1px solid rgba(32,214,160,.4);color:#B9F5E2;border-radius:13px;padding:12px 14px;font-size:13.5px;line-height:1.5}

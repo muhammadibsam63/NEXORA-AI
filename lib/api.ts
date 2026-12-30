@@ -1,7 +1,7 @@
 import { loadDB, mutate, uid, now, logActivity, getSettings, ensureHydrated, dbMode, mongoConfigured, type User } from "./store";
 import { validateSignupEmail, emailConfigured } from "./email";
-import { issueVerification, verifyCode, verifyToken, verificationStatus } from "./verify";
-import { register, login, guestUser, createSession, sessionCookie, clearCookie, userFromRequest, publicUser, rateLimit } from "./auth";
+import { issueVerification, verifyCode, verifyToken, verificationStatus, requestPasswordReset, resetPasswordWithCode } from "./verify";
+import { register, login, guestUser, createSession, sessionCookie, clearCookie, userFromRequest, publicUser, rateLimit, rateLimitKey, changePassword, currentSessionTokenHash } from "./auth";
 import { classify, routeModel, hasAIKey, streamOpenRouter, basicAnswer, languageAck, maxTokensFor } from "./ai";
 import { buildChatSystemPrompt, buildCodingAssistPrompt, buildResearchSynthesisPrompt, buildDocumentQaPrompt, buildCreativePrompt } from "./prompts";
 import { resolveLanguage, parseLengthInstruction, type LanguageId } from "./language";
@@ -323,7 +323,15 @@ async function authRoutes(req: Request, route: string): Promise<Response> {
     return json(verificationStatus(u));
   }
   if (method !== "POST") return err("Method not allowed", 405);
-  if (!rateLimit(req, "auth", 20)) return err("Too many attempts. Wait a minute.", 429);
+  const authBucket: [string, number] =
+    route === "auth/login" ? ["auth-login", 10]
+    : route === "auth/register" ? ["auth-register", 10]
+    : route === "auth/forgot-password" ? ["auth-forgot", 10]
+    : route === "auth/reset-password" ? ["auth-reset", 10]
+    : route === "auth/change-password" ? ["auth-change", 10]
+    : route === "auth/verify-code" ? ["auth-verify", 10]
+    : ["auth", 30];
+  if (!rateLimit(req, authBucket[0], authBucket[1])) return err("Too many attempts. Wait a minute.", 429);
   const body = await req.json().catch(() => ({}));
   try {
     if (route === "auth/register") {
@@ -357,6 +365,33 @@ async function authRoutes(req: Request, route: string): Promise<Response> {
       const v = await issueVerification(u, origin);
       if (v.cooldownSeconds) return json({ error: `Please wait ${v.cooldownSeconds}s before requesting another code.`, cooldownSeconds: v.cooldownSeconds }, 429);
       return json({ ok: true, sent: v.sent, emailConfigured: v.emailConfigured, expiresInSeconds: v.expiresInSeconds });
+    }
+    if (route === "auth/forgot-password") {
+      const email = str(body.email, 160).trim().toLowerCase();
+      // Enumeration-safe: identical response whether or not the account
+      // exists. Per-email cap silently stops abuse; IP cap above returns 429.
+      const withinCap = rateLimitKey(`forgot:${email}`, 5, 3600_000);
+      let sent = false;
+      if (withinCap && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+        const origin = process.env.NEXT_PUBLIC_APP_URL || new URL(req.url).origin;
+        const r = await requestPasswordReset(email, origin);
+        sent = r.sent || !r.issued; // cooldown/nonexistent indistinguishable
+        if (!r.emailConfigured) sent = false;
+      }
+      return json({ ok: true, sent, emailConfigured: emailConfigured(),
+        message: "If an account exists for this email, a 6-digit reset code has been sent. It expires in 10 minutes." });
+    }
+    if (route === "auth/reset-password") {
+      const r = await resetPasswordWithCode(str(body.email, 160), str(body.code, 12), str(body.newPassword, 200));
+      if (!r.ok) return json({ error: r.error, attemptsLeft: r.attemptsLeft, expired: !!r.expired }, 400);
+      return json({ ok: true, message: "Password updated. Sign in with your new password." },
+        200, { "Set-Cookie": clearCookie });
+    }
+    if (route === "auth/change-password") {
+      const u = userFromRequest(req);
+      if (!u) return err("Sign in required.", 401);
+      await changePassword(u, str(body.currentPassword, 200), str(body.newPassword, 200), currentSessionTokenHash(req));
+      return json({ ok: true, message: "Password changed. Other sessions were signed out." });
     }
     if (route === "auth/login") {
       const user = await login(str(body.email, 160), str(body.password, 200));

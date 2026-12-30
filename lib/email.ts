@@ -27,25 +27,27 @@ export function logEmail(userId: string, to: string, kind: string, status: "sent
   db.emailLogs = db.emailLogs.slice(0, 200);
 }
 
-export async function sendVerificationEmail(opts: {
-  userId: string; to: string; name: string; code: string; link: string;
+async function sendBrevo(opts: {
+  userId: string; to: string; name: string; kind: string;
+  subject: string; heading: string; intro: string; code: string;
+  link: string; linkLabel: string; footer: string; text: string;
 }): Promise<{ sent: boolean; reason?: string }> {
   if (!emailConfigured()) {
-    logEmail(opts.userId, opts.to, "verification", "not-configured", "Brevo not configured (BREVO_API_KEY/EMAIL_FROM missing)");
+    logEmail(opts.userId, opts.to, opts.kind, "not-configured", "Brevo not configured (BREVO_API_KEY/EMAIL_FROM missing)");
     return { sent: false, reason: "not-configured" };
   }
+  const safeName = opts.name.replace(/[<>&]/g, "");
   const html = `<!doctype html><html><body style="margin:0;background:#101113;font-family:Inter,Arial,sans-serif;color:#F5F7F6">
   <div style="max-width:520px;margin:0 auto;padding:36px 24px">
     <div style="font-size:20px;font-weight:800;letter-spacing:.04em">NEXORA <span style="color:#20D6A0">AI</span></div>
     <p style="color:#A0A5AA;font-size:12px;letter-spacing:.18em;margin:4px 0 28px">INTELLIGENCE BEYOND BOUNDARIES</p>
-    <h1 style="font-size:24px;margin:0 0 12px">Verify your email</h1>
-    <p style="color:#C9CDD2;line-height:1.65;font-size:15px">Hi ${opts.name.replace(/[<>&]/g, "")}, use this code to verify your NEXORA AI account. It expires in 10 minutes.</p>
+    <h1 style="font-size:24px;margin:0 0 12px">${opts.heading}</h1>
+    <p style="color:#C9CDD2;line-height:1.65;font-size:15px">Hi ${safeName}, ${opts.intro}</p>
     <div style="background:#191C20;border:1px solid rgba(255,255,255,.09);border-radius:16px;padding:22px;text-align:center;margin:24px 0">
       <span style="font-size:34px;font-weight:800;letter-spacing:.35em;color:#20D6A0">${opts.code}</span>
     </div>
-    <p style="color:#C9CDD2;line-height:1.65;font-size:15px">Or verify with one click:</p>
-    <p><a href="${opts.link}" style="display:inline-block;background:linear-gradient(125deg,#20D6A0,#31AFC0,#6955E8);color:#08110d;font-weight:700;text-decoration:none;padding:13px 26px;border-radius:12px">Verify my email</a></p>
-    <p style="color:#92949C;font-size:13px;line-height:1.6;margin-top:28px">If you did not create a NEXORA AI account, ignore this email. Never share this code with anyone.</p>
+    <p><a href="${opts.link}" style="display:inline-block;background:linear-gradient(125deg,#20D6A0,#31AFC0,#6955E8);color:#08110d;font-weight:700;text-decoration:none;padding:13px 26px;border-radius:12px">${opts.linkLabel}</a></p>
+    <p style="color:#92949C;font-size:13px;line-height:1.6;margin-top:28px">${opts.footer}</p>
   </div></body></html>`;
   try {
     const res = await fetch("https://api.brevo.com/v3/smtp/email", {
@@ -54,22 +56,50 @@ export async function sendVerificationEmail(opts: {
       body: JSON.stringify({
         sender: sender(),
         to: [{ email: opts.to, name: opts.name }],
-        subject: "Verify your NEXORA AI email",
+        subject: opts.subject,
         htmlContent: html,
-        textContent: `Hi ${opts.name}, your NEXORA AI verification code is ${opts.code}. It expires in 10 minutes. Or verify here: ${opts.link}`,
+        textContent: opts.text,
       }),
       signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) {
-      logEmail(opts.userId, opts.to, "verification", "failed", `Brevo responded ${res.status}`);
+      logEmail(opts.userId, opts.to, opts.kind, "failed", `Brevo responded ${res.status}`);
       return { sent: false, reason: `provider-${res.status}` };
     }
-    logEmail(opts.userId, opts.to, "verification", "sent", "Verification email accepted by Brevo");
+    logEmail(opts.userId, opts.to, opts.kind, "sent", `${opts.kind} email accepted by Brevo`);
     return { sent: true };
   } catch (e) {
-    logEmail(opts.userId, opts.to, "verification", "failed", `Send error: ${(e as Error).message}`);
+    logEmail(opts.userId, opts.to, opts.kind, "failed", `Send error: ${(e as Error).message}`);
     return { sent: false, reason: "send-error" };
   }
+}
+
+export async function sendVerificationEmail(opts: {
+  userId: string; to: string; name: string; code: string; link: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  return sendBrevo({
+    ...opts, kind: "verification",
+    subject: "Verify your NEXORA AI email",
+    heading: "Verify your email",
+    intro: "use this code to verify your NEXORA AI account. It expires in 10 minutes.",
+    linkLabel: "Verify my email",
+    footer: "If you did not create a NEXORA AI account, ignore this email. Never share this code with anyone.",
+    text: `Hi ${opts.name}, your NEXORA AI verification code is ${opts.code}. It expires in 10 minutes. Or verify here: ${opts.link}`,
+  });
+}
+
+export async function sendPasswordResetEmail(opts: {
+  userId: string; to: string; name: string; code: string; link: string;
+}): Promise<{ sent: boolean; reason?: string }> {
+  return sendBrevo({
+    ...opts, kind: "password-reset",
+    subject: "Reset your NEXORA AI password",
+    heading: "Reset your password",
+    intro: "use this code to set a new password for your NEXORA AI account. It expires in 10 minutes.",
+    linkLabel: "Reset my password",
+    footer: "If you did not request a password reset, ignore this email — your password stays unchanged. Never share this code with anyone.",
+    text: `Hi ${opts.name}, your NEXORA AI password reset code is ${opts.code}. It expires in 10 minutes. Reset here: ${opts.link}`,
+  });
 }
 
 /* ---------------- fake / disposable email defence ---------------- */

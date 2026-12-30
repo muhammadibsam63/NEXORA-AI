@@ -70,13 +70,46 @@ export async function guestUser() {
 
 export const publicUser = (u: User) => ({ id: u.id, name: u.name, email: u.email, guest: !!u.guest, emailVerified: !!u.emailVerified, createdAt: u.createdAt });
 
+/** Token hash of the session presented by this request (null if none). */
+export function currentSessionTokenHash(req: Request): string | null {
+  const m = (req.headers.get("cookie") || "").match(new RegExp(`${COOKIE}=([^;]+)`));
+  return m ? tokenHash(decodeURIComponent(m[1])) : null;
+}
+
+/**
+ * Set a new password (scrypt, fresh salt) and invalidate sessions.
+ * keepTokenHash: session to preserve (change-password keeps the current
+ * device signed in); omit to invalidate every session (password reset).
+ */
+export async function setPassword(userId: string, newPassword: string, keepTokenHash?: string | null) {
+  if (newPassword.length < 6) throw new Error("Password must be at least 6 characters.");
+  const { hash, salt } = hashPassword(newPassword);
+  await mutate((d) => {
+    const u = d.users.find((x) => x.id === userId);
+    if (!u) throw new Error("Account not found.");
+    u.passHash = hash; u.salt = salt;
+    d.sessions = d.sessions.filter((s) => s.userId !== userId || (keepTokenHash != null && s.tokenHash === keepTokenHash));
+    logActivity(userId, "auth", keepTokenHash ? "Password changed" : "Password reset");
+  });
+}
+
+export async function changePassword(user: User, currentPassword: string, newPassword: string, keepTokenHash: string | null) {
+  if (user.guest) throw new Error("Guest workspaces have no password. Create an account first.");
+  if (!verifyPassword(currentPassword, user.salt, user.passHash)) throw new Error("Current password is incorrect.");
+  if (newPassword === currentPassword) throw new Error("New password must be different from the current password.");
+  await setPassword(user.id, newPassword, keepTokenHash);
+}
+
 // Simple per-IP rate limiter (in-memory; resets per instance — documented).
 const buckets = new Map<string, { n: number; reset: number }>();
-export function rateLimit(req: Request, key: string, max: number, windowMs = 60000) {
-  const ip = req.headers.get("x-forwarded-for")?.split(",")[0] || "local";
-  const k = `${key}:${ip}`;
+/** Generic bucket limiter (per-email password-reset caps, etc.). */
+export function rateLimitKey(k: string, max: number, windowMs = 60000) {
   const b = buckets.get(k);
   if (!b || Date.now() > b.reset) { buckets.set(k, { n: 1, reset: Date.now() + windowMs }); return true; }
   b.n++;
   return b.n <= max;
+}
+export function rateLimit(req: Request, key: string, max: number, windowMs = 60000) {
+  const ip = req.headers.get("x-forwarded-for")?.split(",")[0] || "local";
+  return rateLimitKey(`${key}:${ip}`, max, windowMs);
 }
