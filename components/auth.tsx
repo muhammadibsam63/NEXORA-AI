@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Globe, Telescope, ShieldCheck, Zap, Eye, EyeOff, ArrowRight, Sparkles, Check, AlertCircle, User, Mail, Lock, ArrowLeft, KeyRound, RefreshCw, Wand2, Timer, Chrome } from "lucide-react";
 import gsap from "gsap";
+import { DUR, EASE, STAGGER, reducedMotion } from "@/lib/motion";
 import { api, type UserInfo } from "@/lib/client";
 import { Emblem, Spinner, useToast } from "./ui";
 
@@ -231,11 +232,13 @@ export function AuthPage({ mode, aiConfigured, googleConfigured = false, onAuth,
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (reducedMotion()) return;
     const ctx = gsap.context(() => {
-      gsap.fromTo(".gs-anim", { y: 22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.75, stagger: 0.07, ease: "power3.out" });
-      gsap.to(".auth-orb", { y: -26, x: 18, duration: 6, repeat: -1, yoyo: true, ease: "sine.inOut" });
-      gsap.to(".auth-chips span", { y: -5, duration: 2.2, stagger: 0.28, repeat: -1, yoyo: true, ease: "sine.inOut" });
+      const tl = gsap.timeline({ defaults: { ease: EASE.out } });
+      tl.fromTo(".auth-hero .gs-anim", { y: 26, opacity: 0 }, { y: 0, opacity: 1, duration: DUR.cinematic, stagger: STAGGER.base, clearProps: "transform" })
+        .fromTo(".auth-card .gs-anim", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: DUR.reveal, stagger: STAGGER.tight, clearProps: "transform" }, "-=0.6");
+      gsap.to(".auth-orb", { y: -26, x: 18, duration: 7, repeat: -1, yoyo: true, ease: EASE.inOut });
+      gsap.to(".auth-chips span", { y: -4, duration: 2.4, stagger: 0.3, repeat: -1, yoyo: true, ease: EASE.inOut });
     }, rootRef);
     return () => ctx.revert();
   }, [mode]);

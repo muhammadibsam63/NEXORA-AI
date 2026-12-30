@@ -15,6 +15,7 @@ import { Research, Documents, Coding, Creative } from "./studios";
 import { Projects, Library, Tasks, Activity, MemoryView, Integrations, Settings } from "./workspace";
 import type { Attachment, ComposerOpts } from "./composer";
 import { AuthPage } from "./auth";
+import { MotionRoot, pageEnter } from "@/lib/motion";
 import { VerifyBanner, VerifyModal, VerifiedBadge } from "./verify";
 
 const NAV: { group: string; items: { view: View; label: string; icon: React.ElementType; kbd?: string }[] }[] = [
@@ -174,6 +175,12 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
   const [profileMenu, setProfileMenu] = useState(false);
   const booted = useRef(false);
   const [browserStatus, setBrowserStatus] = useState("idle");
+  const viewRef = useRef<HTMLElement>(null);
+  const firstView = useRef(true);
+  useEffect(() => {
+    if (firstView.current) { firstView.current = false; return; }
+    pageEnter(viewRef.current);
+  }, [view]);
   const toast = useToast();
 
   const filterRef = useRef({ q: "", archived: false, folder: "" });
@@ -498,6 +505,7 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
 
   return (
     <div className="shell">
+      <MotionRoot />
       {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
       <aside className={`sidebar ${collapsed ? "collapsed" : ""} ${mobileOpen ? "open" : ""}`} aria-label="Main navigation">
         <div className="brand">
@@ -569,7 +577,7 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
             <button className="status-pill hide-m" onClick={() => go("browser")} title="Browser agent status">
               <Globe size={13} /> Browser: {browserStatus}
             </button>
-            <button className="btn btn-ghost btn-sm hide-m" onClick={newChat}><Plus size={14} /> New Chat</button>
+            <button className="btn btn-ghost btn-sm hide-m" data-magnetic="0.18" onClick={newChat}><Plus size={14} /> New Chat</button>
             <div style={{ position: "relative" }}>
               <button className="icon-btn" aria-label="Notifications" onClick={async () => {
                 if (notif) { setNotif(null); return; }
@@ -615,7 +623,7 @@ function Shell({ initialRoute = "home" }: { initialRoute?: Route }) {
         </header>
 
         <VerifyBanner user={user} emailConfigured={emailConfigured} onVerify={() => setVerifyOpen(true)} />
-        <main className="view" key={view}>
+        <main className="view" key={view} ref={viewRef}>
           {view === "home" && <div className="view-inner" style={{ maxWidth: 1180, paddingTop: 8 }}>
             <Home userName={user.name} aiConfigured={aiConfigured} go={go} model={model} setModel={setModel} agent={agent} setAgent={setAgent} onAsk={askFromHome} />
           </div>}

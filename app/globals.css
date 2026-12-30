@@ -673,3 +673,211 @@ body[data-theme="light"] .auth-chips span{background:rgba(255,255,255,.65)}
 }
 @media (min-width:769px){.composer-bar .tool-btn{padding:7px 9px;font-size:12px;gap:6px}}
 @media (max-width:480px){.composer-bar .tool-btn{padding:7px 9px}}
+
+/* ================= Round 8 — motion design system =================
+   Tokens: micro 160ms · button 200ms · component 320ms · reveal 600ms
+   Easing mirrors lib/motion.tsx (power3.out ≈ cubic-bezier(.22,1,.36,1)).
+   Transform/opacity only; reduced-motion collapses everything to fades. */
+:root{
+  --dur-micro:.16s; --dur-btn:.2s; --dur-comp:.32s; --dur-reveal:.6s;
+  --ease-out:cubic-bezier(.22,1,.36,1); --ease-soft:cubic-bezier(.25,.8,.35,1);
+  --ease-expo:cubic-bezier(.16,1,.3,1);
+}
+
+/* ---- buttons & micro-interactions ---- */
+.btn{transition:transform var(--dur-btn) var(--ease-out),filter var(--dur-btn),background var(--dur-btn),border-color var(--dur-btn),box-shadow var(--dur-btn)}
+.btn:active:not(:disabled){transform:translateY(0) scale(.975);transition-duration:.09s}
+.btn-primary{background:linear-gradient(125deg,#20D6A0,#31AFC0 45%,#6955E8 90%);background-size:180% 100%;background-position:0% 50%;
+  transition:transform var(--dur-btn) var(--ease-out),filter var(--dur-btn),background-position .5s var(--ease-out),box-shadow var(--dur-btn)}
+.btn-primary:hover:not(:disabled){background-position:90% 50%;box-shadow:0 10px 30px rgba(32,214,160,.28)}
+.icon-btn{transition:background var(--dur-micro),color var(--dur-micro),transform var(--dur-micro) var(--ease-out)}
+.icon-btn:hover{transform:translateY(-1px)}
+.icon-btn:active{transform:scale(.92)}
+.tool-btn{transition:all var(--dur-micro) var(--ease-out)}
+.tool-btn:hover{transform:translateY(-1px)}
+.tool-btn:active{transform:scale(.96)}
+.tool-btn svg{transition:transform var(--dur-micro) var(--ease-out)}
+.tool-btn:hover svg{transform:translateY(-1px)}
+.chip{transition:all var(--dur-micro) var(--ease-out)}
+button.chip:hover{transform:translateY(-1px);border-color:rgba(32,214,160,.5)}
+.seg button{transition:all var(--dur-micro) var(--ease-out)}
+.switch{transition:background var(--dur-comp),border-color var(--dur-comp)}
+.switch::after{transition:left var(--dur-comp) var(--ease-expo),background var(--dur-comp)}
+.accent-dot{transition:transform var(--dur-micro) var(--ease-out),box-shadow var(--dur-micro)}
+.accent-dot:active{transform:scale(.9)}
+
+/* ---- sidebar ---- */
+.sidebar{transition:width .38s var(--ease-expo),transform .38s var(--ease-expo)}
+.nav-item{transition:background var(--dur-micro),color var(--dur-micro),transform var(--dur-micro) var(--ease-out)}
+.nav-item svg{transition:transform var(--dur-micro) var(--ease-out),color var(--dur-micro)}
+.nav-item:hover svg{transform:translateX(2px) scale(1.06)}
+.nav-item.active svg{color:var(--emerald)}
+.nav-item::before{content:"";position:absolute;left:-10px;top:22%;height:56%;width:3px;border-radius:99px;background:var(--gradient);
+  transform:scaleY(0);opacity:0;transition:transform var(--dur-comp) var(--ease-expo),opacity var(--dur-micro)}
+.nav-item.active::before{transform:scaleY(1);opacity:1}
+.nav-label{transition:opacity var(--dur-micro)}
+.recent-item{transition:background var(--dur-micro),color var(--dur-micro),transform var(--dur-micro) var(--ease-out)}
+.recent-item:hover{transform:translateX(2px)}
+.user-chip{transition:background var(--dur-micro),transform var(--dur-micro) var(--ease-out)}
+.user-chip:active{transform:scale(.985)}
+.history-search{transition:border-color var(--dur-micro),box-shadow var(--dur-micro)}
+.history-search:focus-within{border-color:rgba(32,214,160,.55);box-shadow:0 0 0 3px rgba(32,214,160,.12)}
+.folder-chips .chip{animation:rise-in var(--dur-comp) var(--ease-out) both}
+.bulk-bar{animation:rise-in var(--dur-comp) var(--ease-out) both}
+
+/* ---- topbar / status ---- */
+.status-pill{transition:border-color var(--dur-micro),transform var(--dur-micro) var(--ease-out)}
+button.status-pill:hover{transform:translateY(-1px);border-color:var(--border-strong)}
+.dot.on{animation:dot-breathe 2.6s ease-in-out infinite}
+@keyframes dot-breathe{0%,100%{box-shadow:0 0 5px rgba(32,214,160,.55)}50%{box-shadow:0 0 12px rgba(32,214,160,.95)}}
+.mobile-nav button{transition:color var(--dur-micro),transform var(--dur-micro) var(--ease-out)}
+.mobile-nav button:active{transform:scale(.93)}
+.mobile-nav button.active svg{transform:translateY(-2px)}
+.mobile-nav svg{transition:transform var(--dur-comp) var(--ease-expo)}
+
+/* ---- cards + spotlight ---- */
+[data-spotlight]{position:relative}
+[data-spotlight]::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;
+  transition:opacity var(--dur-comp);
+  background:radial-gradient(240px circle at var(--mx,50%) var(--my,50%),rgba(32,214,160,.13),transparent 65%)}
+[data-spotlight]:hover::before{opacity:1}
+.card,.panel,.source-card,.file-row,.usage-card,.prompt-row{transition:border-color var(--dur-comp),background var(--dur-comp),transform var(--dur-comp) var(--ease-out),box-shadow var(--dur-comp)}
+.source-card:hover,.file-row:hover,.prompt-row:hover{transform:translateY(-2px);box-shadow:0 12px 30px rgba(0,0,0,.28)}
+.quick-card{transition:transform var(--dur-comp) var(--ease-out),border-color var(--dur-comp),background var(--dur-comp),box-shadow var(--dur-comp)}
+.quick-card:hover{box-shadow:0 16px 38px rgba(0,0,0,.32)}
+.quick-card .ic{transition:transform var(--dur-comp) var(--ease-expo)}
+.quick-card:hover .ic{transform:translateY(-3px) scale(1.07)}
+.quick-card:active{transform:translateY(-1px) scale(.99)}
+.empty{animation:rise-in var(--dur-reveal) var(--ease-out) both}
+@keyframes rise-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+
+/* ---- composer signature ---- */
+.composer{transition:border-color var(--dur-comp),box-shadow var(--dur-comp),transform var(--dur-comp) var(--ease-out)}
+.composer:focus-within{transform:translateY(-1px)}
+.composer textarea{transition:height .18s var(--ease-soft)}
+.send-btn{transition:transform var(--dur-btn) var(--ease-out),filter var(--dur-btn),box-shadow var(--dur-btn),background var(--dur-btn)}
+.send-btn:hover:not(:disabled){box-shadow:0 8px 24px rgba(32,214,160,.35)}
+.send-btn:active:not(:disabled){transform:scale(.9)}
+.send-btn svg{transition:transform var(--dur-micro) var(--ease-out)}
+.send-btn:hover:not(:disabled) svg{transform:translate(1px,-1px)}
+.attach-chip{animation:chip-in var(--dur-comp) var(--ease-expo) both}
+@keyframes chip-in{from{opacity:0;transform:translateY(6px) scale(.94)}to{opacity:1;transform:none}}
+.temp-banner{animation:rise-in var(--dur-comp) var(--ease-out) both}
+
+/* ---- chat ---- */
+.msg{animation:msg-in .42s var(--ease-expo) both}
+.msg.user{animation-name:msg-in-user}
+@keyframes msg-in{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+@keyframes msg-in-user{from{opacity:0;transform:translateY(10px) translateX(10px) scale(.985)}to{opacity:1;transform:none}}
+.msg-actions{transform:translateY(3px);transition:opacity var(--dur-micro),transform var(--dur-micro) var(--ease-out)}
+.msg:hover .msg-actions,.msg:focus-within .msg-actions{transform:none}
+.msg-actions button{transition:all var(--dur-micro) var(--ease-out)}
+.msg-actions button:active{transform:scale(.93)}
+.suggestion-chip{animation:chip-in var(--dur-comp) var(--ease-expo) both}
+.suggestions .suggestion-chip:nth-child(2){animation-delay:.05s}
+.suggestions .suggestion-chip:nth-child(3){animation-delay:.1s}
+.suggestions .suggestion-chip:nth-child(4){animation-delay:.15s}
+.suggestions .suggestion-chip:nth-child(5){animation-delay:.2s}
+.typing span{animation:typing-bounce 1.15s ease-in-out infinite}
+@keyframes typing-bounce{0%,60%,100%{transform:translateY(0);opacity:.45}30%{transform:translateY(-4px);opacity:1}}
+.edit-box{animation:rise-in var(--dur-comp) var(--ease-out) both}
+.chat-toolbar{animation:rise-in var(--dur-comp) var(--ease-out) both}
+.codeblock{animation:rise-in .45s var(--ease-out) both}
+.code-btn{transition:all var(--dur-micro) var(--ease-out)}
+.code-btn:active{transform:scale(.94)}
+
+/* ---- dropdowns / modals / palette ---- */
+.dropdown{transform-origin:top center;animation:pop-in .24s var(--ease-expo) both}
+.dropdown button{transition:background var(--dur-micro),color var(--dur-micro),transform var(--dur-micro) var(--ease-out)}
+.dropdown button:hover{transform:translateX(2px)}
+@keyframes pop-in{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:none}}
+.modal-scrim{animation:scrim-in .28s ease both}
+.modal{animation:modal-in .38s var(--ease-expo) both}
+@keyframes scrim-in{from{opacity:0}to{opacity:1}}
+@keyframes modal-in{from{opacity:0;transform:translateY(18px) scale(.975)}to{opacity:1;transform:none}}
+.palette-scrim{animation:scrim-in .22s ease both}
+.palette{animation:palette-in .34s var(--ease-expo) both;transform-origin:top center}
+@keyframes palette-in{from{opacity:0;transform:translateY(-14px) scale(.985)}to{opacity:1;transform:none}}
+.palette-item{transition:background var(--dur-micro),color var(--dur-micro)}
+.toast{animation:toast-slide .42s var(--ease-expo) both}
+@keyframes toast-slide{from{opacity:0;transform:translateX(26px)}to{opacity:1;transform:none}}
+.install-banner{animation:install-in .5s var(--ease-expo) both}
+@keyframes install-in{from{opacity:0;transform:translate(-50%,18px)}to{opacity:1;transform:translate(-50%,0)}}
+.onboarding-dots span{transition:all var(--dur-comp) var(--ease-expo)}
+.verify-banner{animation:rise-in var(--dur-comp) var(--ease-out) both}
+.code-box{transition:border-color var(--dur-micro),box-shadow var(--dur-micro),transform var(--dur-micro) var(--ease-out)}
+.code-box:focus{transform:translateY(-2px)}
+
+/* ---- modules: browser / research / coding / creative / documents ---- */
+.step{animation:rise-in .45s var(--ease-out) both}
+.step .ball{transition:all var(--dur-comp) var(--ease-out)}
+.step.running .ball{animation:ball-pulse 1.5s ease-in-out infinite}
+@keyframes ball-pulse{0%,100%{box-shadow:0 0 0 0 rgba(49,175,192,.45)}50%{box-shadow:0 0 0 6px rgba(49,175,192,0)}}
+.step.done .ball{animation:ball-pop .4s var(--ease-expo) both}
+@keyframes ball-pop{from{transform:scale(.6)}to{transform:scale(1)}}
+.progress-fill{position:relative;overflow:hidden}
+.progress-fill::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.35) 50%,transparent 70%);
+  background-size:200% 100%;animation:shimmer 1.5s infinite}
+.tab{transition:all var(--dur-micro) var(--ease-out)}
+.tab:hover{color:var(--text-primary)}
+.approval{animation:approval-in .45s var(--ease-expo) both}
+@keyframes approval-in{from{opacity:0;transform:translateY(10px) scale(.99)}to{opacity:1;transform:none}}
+.dropzone{transition:border-color var(--dur-comp),background var(--dur-comp),transform var(--dur-comp) var(--ease-out)}
+.dropzone.drag{transform:scale(1.008)}
+.dropzone svg{transition:transform var(--dur-comp) var(--ease-expo)}
+.dropzone:hover svg,.dropzone.drag svg{transform:translateY(-4px)}
+.log-list .li{animation:rise-in .35s var(--ease-out) both}
+.viewport img{animation:scrim-in .5s ease both}
+.canvas-panel{animation:canvas-slide .42s var(--ease-expo) both}
+@keyframes canvas-slide{from{opacity:0;transform:translateX(34px)}to{opacity:1;transform:none}}
+.diff-line{animation:scrim-in .3s ease both}
+.terminal{animation:scrim-in .35s ease both}
+
+/* ---- ambient (transform-only, restrained) ---- */
+.ambient{animation:ambient-drift 26s ease-in-out infinite alternate;will-change:transform}
+@keyframes ambient-drift{from{transform:translate3d(-1.5%,0,0) scale(1)}to{transform:translate3d(1.5%,2%,0) scale(1.04)}}
+.auth-orb{will-change:transform}
+.emblem-anim{animation:emblem-float 5s ease-in-out infinite}
+@keyframes emblem-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
+
+/* ---- auth motion (scroll fix preserved: .auth-form remains scroller) ---- */
+.auth-card{animation:auth-card-in .65s var(--ease-expo) both}
+@keyframes auth-card-in{from{opacity:0;transform:translateY(22px) scale(.99)}to{opacity:1;transform:none}}
+.auth-input{transition:border-color var(--dur-comp),box-shadow var(--dur-comp),background var(--dur-comp),transform var(--dur-micro) var(--ease-out)}
+.auth-input:focus{transform:translateY(-1px)}
+.auth-eye:active{transform:scale(.9)}
+.field-error,.auth-error,.auth-success,.caps-warning{animation:rise-in var(--dur-comp) var(--ease-out) both}
+.strength-seg{transition:background var(--dur-comp)}
+.auth-methods button{transition:all var(--dur-comp) var(--ease-out)}
+.auth-check{transition:all var(--dur-micro) var(--ease-out)}
+.auth-remember:active .auth-check{transform:scale(.9)}
+.auth-feat .ic{transition:transform var(--dur-comp) var(--ease-expo)}
+.auth-feat:hover .ic{transform:translateY(-3px) scale(1.06)}
+
+/* ---- cursor ring (native cursor retained) ---- */
+.cursor-ring{position:fixed;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;
+  border:1.5px solid rgba(32,214,160,.55);pointer-events:none;z-index:999;opacity:0;
+  transition:width .25s var(--ease-out),height .25s var(--ease-out),margin .25s var(--ease-out),border-color .25s,background .25s}
+.cursor-ring.is-hover{width:46px;height:46px;margin:-23px 0 0 -23px;border-color:rgba(49,175,192,.8);background:rgba(32,214,160,.06)}
+.cursor-ring.is-down{width:26px;height:26px;margin:-13px 0 0 -13px}
+.cursor-ring.is-text{opacity:0!important}
+@media (pointer:coarse){.cursor-ring{display:none}}
+
+/* ---- reduced motion: fades only, no movement ---- */
+@media (prefers-reduced-motion:reduce){
+  .ambient,.emblem-anim,.dot.on,.step.running .ball,.typing span,.progress-fill::after{animation:none!important}
+  .cursor-ring{display:none!important}
+  .msg,.modal,.palette,.dropdown,.toast,.auth-card,.canvas-panel,.approval,.install-banner{animation:scrim-in .15s ease both!important}
+  .btn:hover,.quick-card:hover,.source-card:hover,.file-row:hover,.nav-item:hover svg,.recent-item:hover,
+  .tool-btn:hover,.icon-btn:hover,.composer:focus-within,.code-box:focus{transform:none!important}
+}
+body[data-motion="reduced"] .ambient,body[data-motion="reduced"] .emblem-anim,
+body[data-motion="reduced"] .dot.on,body[data-motion="reduced"] .step.running .ball,
+body[data-motion="reduced"] .typing span,body[data-motion="reduced"] .progress-fill::after{animation:none!important}
+body[data-motion="reduced"] .cursor-ring{display:none!important}
+body[data-motion="reduced"] .msg,body[data-motion="reduced"] .modal,body[data-motion="reduced"] .palette,
+body[data-motion="reduced"] .dropdown,body[data-motion="reduced"] .toast,body[data-motion="reduced"] .auth-card{animation:scrim-in .15s ease both!important}
+.source-card,.file-row,.usage-card,.prompt-row{position:relative;overflow:hidden}
+.source-card::before,.file-row::before,.usage-card::before,.prompt-row::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity var(--dur-comp);
+  background:radial-gradient(240px circle at var(--mx,50%) var(--my,50%),rgba(32,214,160,.11),transparent 65%)}
+.source-card:hover::before,.file-row:hover::before,.usage-card:hover::before,.prompt-row:hover::before{opacity:1}

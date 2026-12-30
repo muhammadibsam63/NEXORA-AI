@@ -674,6 +674,10 @@ export function Settings({ user, aiConfigured, go, onUser }: { user: UserInfo; a
               <Seg value={s.fontSize} options={[["small", "Small"], ["medium", "Medium"], ["large", "Large"]]} onChange={(v) => save({ fontSize: v }, "Font size updated")} /></Row>
             <Row title="Motion" desc="GSAP entrance and micro-interactions. Reduced respects accessibility preferences.">
               <Seg value={s.motion} options={[["full", "Full"], ["reduced", "Reduced"]]} onChange={(v) => save({ motion: v }, "Motion preference saved")} /></Row>
+            <Row title="Cursor ring" desc="Subtle emerald ring that follows your pointer on desktop (native cursor stays). Applies after reload.">
+              <Seg value={typeof window !== "undefined" && localStorage.getItem("nexora-cursor") === "off" ? "off" : "on"}
+                options={[["on", "On"], ["off", "Off"]]}
+                onChange={(v) => { localStorage.setItem("nexora-cursor", v); toast(v === "on" ? "Cursor ring on — reload to apply" : "Cursor ring off — reload to apply"); }} /></Row>
             <Row title="Onboarding tour" desc="Replay the welcome tour anytime from the command palette (Ctrl+K → tour).">
               <span className="chip">{s.onboardingDone ? "Completed" : "Not completed"}</span></Row>
           </>}

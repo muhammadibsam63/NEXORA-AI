@@ -6,6 +6,7 @@ import {
   Link2, Link2Off, Ghost, Eye, FileCode2,
 } from "lucide-react";
 import gsap from "gsap";
+import { DUR, EASE, STAGGER, reducedMotion } from "@/lib/motion";
 import { api, download, type View } from "@/lib/client";
 import { Emblem, Markdown, Modal, Spinner, useToast } from "./ui";
 import { Composer, type Attachment, type ComposerOpts } from "./composer";
@@ -34,10 +35,12 @@ export function Home(props: {
   const [temporary, setTemporary] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (reducedMotion()) return;
     const ctx = gsap.context(() => {
-      gsap.fromTo(".hero-anim", { y: 26, opacity: 0 }, { y: 0, opacity: 1, duration: 0.9, stagger: 0.1, ease: "power3.out" });
-      gsap.fromTo(".quick-card", { y: 30, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, stagger: 0.07, delay: 0.35, ease: "power3.out" });
+      const tl = gsap.timeline({ defaults: { ease: EASE.out } });
+      tl.fromTo(".hero-anim", { y: 26, opacity: 0 }, { y: 0, opacity: 1, duration: DUR.cinematic, stagger: STAGGER.loose, clearProps: "transform" })
+        .fromTo(".quick-card", { y: 30, opacity: 0 }, { y: 0, opacity: 1, duration: DUR.reveal + 0.1, stagger: STAGGER.base, clearProps: "transform" }, "-=0.55")
+        .fromTo(".home-strip .chip", { y: 12, opacity: 0 }, { y: 0, opacity: 1, duration: DUR.component, stagger: STAGGER.tight, clearProps: "transform" }, "-=0.4");
     }, rootRef);
     return () => ctx.revert();
   }, []);
@@ -69,7 +72,7 @@ export function Home(props: {
       </section>
       <section className="quick-grid" aria-label="Quick actions">
         {QUICK.map((q) => (
-          <button key={q.n} className="quick-card" style={{ ["--glow" as string]: q.glow }} onClick={() => props.go(q.view)}>
+          <button key={q.n} className="quick-card" data-spotlight data-magnetic="0.06" style={{ ["--glow" as string]: q.glow }} onClick={() => props.go(q.view)}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <span className="num">{q.n}</span><ArrowRight size={15} color="var(--text-muted)" />
             </div>

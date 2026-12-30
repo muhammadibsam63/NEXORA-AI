@@ -372,7 +372,7 @@ export function Composer(props: {
         {props.busy ? (
           <button className="send-btn stop" onClick={props.onStop} aria-label="Stop generation"><Square size={16} /></button>
         ) : (
-          <button className="send-btn" onClick={send} disabled={!text.trim()} aria-label="Send message"><ArrowUp size={18} /></button>
+          <button className="send-btn" data-magnetic="0.3" onClick={send} disabled={!text.trim()} aria-label="Send message"><ArrowUp size={18} /></button>
         )}
       </div>
       <input ref={fileRef} type="file" multiple hidden
