@@ -6,7 +6,7 @@ import { sandboxRoot } from "./coding";
 import { validateSignupEmail, emailConfigured } from "./email";
 import { issueVerification, verifyCode, verifyToken, verificationStatus, requestPasswordReset, resetPasswordWithCode, requestLoginOtp, loginWithOtp, requestMagicLink, loginWithMagicToken, requestEmailChange, confirmEmailChange } from "./verify";
 import { register, login, guestUser, createSession, sessionCookie, clearCookie, userFromRequest, publicUser, rateLimit, rateLimitKey, changePassword, currentSessionTokenHash, sessionMetaFromRequest, recordLoginEvent, LockoutError, verifyPassword } from "./auth";
-import { classify, routeModel, hasAIKey, streamOpenRouter, basicAnswer, languageAck, maxTokensFor, temperatureFor, needsFreshInfo, VISION_MODEL, DEEP_THINK_MODEL } from "./ai";
+import { classify, routeModel, hasAIKey, streamOpenRouter, basicAnswer, languageAck, maxTokensFor, temperatureFor, needsFreshInfo, VISION_MODEL, VISION_CHAIN, DEEP_THINK_MODEL } from "./ai";
 import { buildChatSystemPrompt, buildCodingAssistPrompt, buildResearchSynthesisPrompt, buildDocumentQaPrompt, buildCreativePrompt } from "./prompts";
 import { resolveLanguage, parseLengthInstruction, type LanguageId } from "./language";
 import { MODELS, INTEGRATIONS, PROVIDERS, TOOLS } from "./registry";
@@ -969,11 +969,14 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
             ? [{ type: "text", text: contextBlocks ? `${contextBlocks}\n\n---\n${message}` : message },
                ...images.map((i) => ({ type: "image_url", image_url: { url: i.dataUrl } }))]
             : contextBlocks ? `${contextBlocks}\n\n---\n${message}` : message;
-          const systemExtra = deepThink
+          const imageEditAsk = images.length > 0 && /(edit|pose|background change|change (the )?(pose|background|clothes|dress)|retouch|pic (edit|change)|tasveer (badlo|change)|photo edit)/i.test(message);
+          const systemExtra = (imageEditAsk
+            ? "\n\nIMAGE EDIT REQUEST: image editing/generation is NOT configured on this platform — you cannot change the pose/background or edit the attached image, and Creative Studio has no image editing tools. Say this honestly and warmly in the user's language, analyze/describe the image if useful, and offer a detailed edit prompt they can use in an image tool. Never claim the edit was done."
+            : images.length ? "\n\nThe user attached an image. Analyze it genuinely: describe what you see and answer their question about it." : "") + (deepThink
             ? "\n\nDEEP THINK MODE: reason carefully and thoroughly before answering. Consider alternatives, edge cases and verification steps. Present a clear structured answer with your reasoning summarized — do not rush to a shallow answer."
-            : "";
+            : "");
           for await (const chunk of streamOpenRouter({
-            model, apiKey, signal: req.signal,
+            model, apiKey, signal: req.signal, chain: images.length ? VISION_CHAIN : undefined,
             temperature: deepThink ? Math.min(temperature, 0.5) : temperature,
             maxTokens: Math.min(16000, maxTokensFor(cls.intent, cls.complexity, length) + (deepThink ? 4000 : 0)),
             messages: [
@@ -997,7 +1000,7 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
           } else {
             full = basicAnswer(message, { name: user.name, memories, docText: doc?.text, docName: doc?.name, language: lang.language });
             if (mentionContext.length) full += `\n\n> Context you mentioned:\n${mentionContext.map((c) => `> - ${c}`).join("\n")}`;
-            if (webSearchOn && !sources.length) full += "\n\n> Note: web search returned no usable results right now.";
+            if (webSearchOn && !sources.length) full += lang.language === "roman-urdu" ? "\n\n> Note: is waqt web search se koi kaam ka result nahi mila, thodi der baad phir try karo jan." : "\n\n> Note: web search returned no usable results right now.";
           }
           const parts = full.split(/(?<=\s)/);
           for (let i = 0; i < parts.length; i += 6) {
@@ -1013,12 +1016,17 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
         }
       } catch (e) {
         if ((e as Error).name === "AbortError" || req.signal.aborted) {
-          full = full.trim() ? `${full}\n\n*Generation stopped.*` : "*Generation stopped.*";
+          const stopped = lang.language === "roman-urdu" || lang.language === "hinglish" ? "*Jawab rok diya gaya.*" : "*Generation stopped.*";
+          full = full.trim() ? `${full}\n\n${stopped}` : stopped;
         } else {
           console.error("[nexora chat]", (e as Error).message);
           if (!full.trim()) {
             full = images.length
-              ? "The vision model could not analyze that image right now (provider error). Your image was received but not stored. Try again, or a smaller image."
+              ? (lang.language === "roman-urdu" || lang.language === "hinglish"
+                  ? "Jan, is waqt image analyze nahi ho saki — vision model provider ki taraf se masla aya hai. Tumhari image mil gayi thi lekin store nahi hui. Ek dafa phir bhej do, ya chhoti image try karo; main foran dekh kar bata dunga. Aur haan, image edit/pose change abhi is platform par available nahi hai — lekin main image dekh kar tafseel bata sakta hoon aur edit ke liye perfect prompt bana sakta hoon."
+                  : lang.language === "urdu"
+                    ? "اس وقت تصویر کا تجزیہ نہیں ہو سکا — provider کی طرف سے مسئلہ آیا ہے۔ تصویر مل گئی تھی لیکن محفوظ نہیں ہوئی۔ دوبارہ بھیجیں یا چھوٹی تصویر آزمائیں۔ تصویر میں تبدیلی (pose/background) ابھی اس پلیٹ فارم پر دستیاب نہیں، البتہ میں تصویر دیکھ کر تفصیل اور edit prompt بنا سکتا ہوں۔"
+                    : "I couldn't analyze that image right now — the vision provider returned an error. Your image was received but not stored. Please send it again, or try a smaller image. Note: image editing/pose change isn't available on this platform yet, but I can describe the image and write a detailed edit prompt for you.")
               : lang.source === "explicit" && message.length < 80
                 ? languageAck(lang.language)
                 : basicAnswer(message, { name: user.name, memories, language: lang.language, providerFailed: true, length });

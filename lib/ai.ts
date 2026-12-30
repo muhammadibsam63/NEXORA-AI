@@ -64,6 +64,8 @@ export function routeModel(intent: Intent, complexity: string, preferred: string
 export const hasAIKey = () => !!process.env.OPENROUTER_API_KEY;
 /** Vision-capable free model (Gemma 4 is multimodal) for image attachments. */
 export const VISION_MODEL = "google/gemma-4-31b-it:free";
+/** Vision-only fallback chain — never send images to text-only models. */
+export const VISION_CHAIN = ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3.5-super-vl:free"];
 /** Stronger reasoning route used by the Deep Think toggle. */
 export const DEEP_THINK_MODEL = "z-ai/glm-5.3:free";
 
@@ -85,11 +87,11 @@ export function maxTokensFor(intent: Intent, complexity: string, length?: "short
  */
 export type ChatMessageInput = { role: string; content: string | { type: string; text?: string; image_url?: { url: string } }[] };
 export async function* streamOpenRouter(opts: {
-  model: string; messages: ChatMessageInput[]; temperature: number; signal?: AbortSignal; maxTokens?: number; apiKey?: string;
+  model: string; messages: ChatMessageInput[]; temperature: number; signal?: AbortSignal; maxTokens?: number; apiKey?: string; chain?: string[];
 }): AsyncGenerator<string> {
   const key = opts.apiKey || process.env.OPENROUTER_API_KEY;
   if (!key) throw new Error("OPENROUTER_API_KEY is not configured");
-  const chain = modelChain(opts.model);
+  const chain = opts.chain?.length ? [...new Set(opts.chain)] : modelChain(opts.model);
   let lastErr = "";
   let messages = opts.messages;
   let produced = "";
@@ -240,7 +242,7 @@ export function basicAnswer(text: string, ctx: BasicContext): string {
 
   if (/^(hi|hello|hey|salam|assalam|aoa)\b/.test(low) || /^(السلام|नमस्ते)/.test(t))
     return urdu || /salam|assalam/.test(low)
-      ? `Wa alaikum assalam, ${ctx.name}. Main **NEXORA AI** hoon — Intelligence Beyond Boundaries.\n\nAap mujh se sawal pooch sakte hain, code likhwa sakte hain, Browser Agent se website khulwa sakte hain, Deep Research se asal sources ke saath report banwa sakte hain, ya document attach karke us ka khulasa le sakte hain. Batain, kya karna hai?${basicNote}`
+      ? `${/\bjan\b|\bjanu\b/.test(low) ? "Hi jan" : /salam|assalam/.test(low) ? "Wa alaikum assalam" : "Hi"}, kaise ho? Main **NEXORA AI** hoon.\n\nSawal poochna ho, code likhwana ho, Browser Agent se website khulwani ho ya document ka khulasa chahiye ho — bas bol do, main kar deta hoon. Kya karna hai jan?${basicNote}`
       : language === "urdu"
         ? `وعلیکم السلام، ${ctx.name}۔ میں **NEXORA AI** ہوں۔ آپ مجھ سے سوال پوچھ سکتے ہیں، کوڈ لکھوا سکتے ہیں، Browser Agent سے ویب سائٹ کھلوا سکتے ہیں یا دستاویز کا خلاصہ لے سکتے ہیں۔ بتائیں، کیا کرنا ہے؟${basicNote}`
         : `Hello ${ctx.name}, I'm **NEXORA AI** — Intelligence Beyond Boundaries.\n\nYou can ask me questions, get complete code written, drive the Browser Agent, run Deep Research with real sources, or attach a document for analysis. What would you like to do?${basicNote}`;
