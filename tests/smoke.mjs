@@ -7,7 +7,7 @@ import { parseFence, detectLanguage } from "../lib/code-utils.mjs";
 import { detectLanguage as detectLang, parseLanguageInstruction, parseLengthInstruction, resolveLanguage } from "../lib/language.mjs";
 import { checkEmailShape } from "../lib/email-check.mjs";
 import { makeChallenge, checkCode, checkToken, cooldownSeconds } from "../lib/verify-core.mjs";
-import { maxTokensFor, temperatureFor, needsFreshInfo, shouldContinue } from "../lib/quality.mjs";
+import { maxTokensFor, temperatureFor, needsFreshInfo, shouldContinue, searchQueryFor, relevantSources } from "../lib/quality.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 
@@ -42,6 +42,8 @@ check("fresh info: latest version searches", needsFreshInfo("What is the latest 
 check("fresh info: roman urdu price searches", needsFreshInfo("aaj dollar ka rate kya hai") === true);
 check("fresh info: coding does not search", needsFreshInfo("ye code fix karo, latest React use karo") === false);
 check("fresh info: conversation does not search", needsFreshInfo("tum kya kya kar sakte ho") === false);
+check("search query strips filler", searchQueryFor("What is the latest version of Next.js and what are its main new features?") === "latest version Next.js new features");
+check("relevant sources drops news homepages", relevantSources([{title:"Breaking News CNN",snippet:"headlines",url:"https://cnn.com"},{title:"Next.js Releases",snippet:"version 16",url:"https://nextjs.org"}], "latest version Next.js").length === 1);
 check("truncation auto-continue max 2", shouldContinue("length", 0) && shouldContinue("length", 1) && !shouldContinue("length", 2) && !shouldContinue("stop", 0));
 
 // unit: search URL builder + anti-bot block detection (regression: DDG 418)

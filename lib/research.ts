@@ -39,17 +39,45 @@ async function bingSearch(query: string, limit: number): Promise<Source[]> {
   return out;
 }
 
-export async function webSearch(query: string, limit = 8): Promise<Source[]> {
-  // Bing first: DuckDuckGo 418-blocks datacenter IPs (Vercel), Bing serves them.
-  try {
-    const bing = await bingSearch(query, limit);
-    if (bing.length) return bing;
-    throw new Error("empty");
-  } catch {
-    const ddg = await duckSearch(query, limit).catch(() => []);
-    if (ddg.length) return ddg;
-    throw new Error("Search providers returned no results (rate-limiting). Try again shortly.");
+async function duckLiteSearch(query: string, limit: number): Promise<Source[]> {
+  // DDG Lite: cleanest keyword results (Bing returns news homepages for
+  // "latest version"-style queries from datacenter IPs).
+  const url = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}`;
+  const res = await fetch(url, { headers: { "User-Agent": UA, "Accept-Language": "en-US,en;q=0.9" }, signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(`DDG Lite returned ${res.status}`);
+  const html = await res.text();
+  const out: Source[] = [];
+  const seen = new Set<string>();
+  const linkRe = /<a[^>]*href="([^"]+)"[^>]*class='result-link'[^>]*>([\s\S]*?)<\/a>/g;
+  const snipRe = /class='result-snippet'[^>]*>([\s\S]*?)<\/td>/g;
+  const snippets = [...html.matchAll(snipRe)].map((m) => stripHtml(m[1]));
+  let i = 0;
+  for (const m of html.matchAll(linkRe)) {
+    let href = m[1].replace(/&amp;/g, "&");
+    const uddg = href.match(/uddg=([^&]+)/);
+    if (uddg) href = decodeURIComponent(uddg[1]);
+    if (href.startsWith("//")) href = "https:" + href;
+    if (!/^https?:\/\//.test(href) || seen.has(href) || href.includes("duckduckgo.com")) continue;
+    seen.add(href);
+    out.push({ title: stripHtml(m[2]) || href, url: href, snippet: snippets[i] || "", accessible: false });
+    i++;
+    if (out.length >= limit) break;
   }
+  return out;
+}
+
+export async function webSearch(query: string, limit = 8): Promise<Source[]> {
+  // DDG Lite first (best relevance), Bing second (serves datacenter IPs),
+  // DDG HTML last. Relevance-filtered so junk homepages never ground answers.
+  const { searchQueryFor, relevantSources } = await import("./quality");
+  const q = searchQueryFor(query);
+  for (const provider of [duckLiteSearch, bingSearch, duckSearch]) {
+    try {
+      const found = await provider(q, limit);
+      if (found.length) return relevantSources(found, q);
+    } catch { /* next provider */ }
+  }
+  throw new Error("Search providers returned no results (rate-limiting). Try again shortly.");
 }
 
 async function duckSearch(query: string, limit = 8): Promise<Source[]> {
