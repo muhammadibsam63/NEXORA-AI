@@ -66,15 +66,37 @@ async function duckLiteSearch(query: string, limit: number): Promise<Source[]> {
   return out;
 }
 
+async function braveSearch(query: string, limit: number): Promise<Source[]> {
+  const url = `https://search.brave.com/search?q=${encodeURIComponent(query)}&source=web`;
+  const res = await fetch(url, { headers: { "User-Agent": UA, "Accept-Language": "en-US,en;q=0.9" }, signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(`Brave returned ${res.status}`);
+  const html = await res.text();
+  const out: Source[] = [];
+  const seen = new Set<string>();
+  for (const block of html.split(/class="result-wrapper/).slice(1)) {
+    const link = block.match(/<a[^>]*href="(https?:\/\/[^"]+)"[^>]*>/);
+    const title = block.match(/class="title search-snippet-title[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+    if (!link || !title) continue;
+    const href = link[1].replace(/&amp;/g, "&");
+    if (seen.has(href) || href.includes("brave.com")) continue;
+    seen.add(href);
+    const snip = block.match(/class="generic-snippet[\s\S]*?class="content[^"]*"[^>]*>([\s\S]*?)<\/div>/);
+    out.push({ title: stripHtml(title[1]) || href, url: href, snippet: snip ? stripHtml(snip[1]) : "", accessible: false });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
 export async function webSearch(query: string, limit = 8): Promise<Source[]> {
   // DDG Lite first (best relevance), Bing second (serves datacenter IPs),
   // DDG HTML last. Relevance-filtered so junk homepages never ground answers.
   const { searchQueryFor, relevantSources } = await import("./quality");
   const q = searchQueryFor(query);
-  for (const provider of [duckLiteSearch, bingSearch, duckSearch]) {
+  for (const provider of [braveSearch, duckLiteSearch, bingSearch, duckSearch]) {
     try {
       const found = await provider(q, limit);
-      if (found.length) return relevantSources(found, q);
+      const relevant = relevantSources(found, q);
+      if (relevant.length) return relevant;
     } catch { /* next provider */ }
   }
   throw new Error("Search providers returned no results (rate-limiting). Try again shortly.");
