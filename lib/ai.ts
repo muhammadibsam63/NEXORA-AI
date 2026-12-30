@@ -112,6 +112,8 @@ export async function* streamOpenRouter(opts: {
     let gotThisRound = false;
     for (const attempt of plan) {
       const model = attempt.model;
+      const firstToken = new AbortController();
+      const firstTokenTimer = setTimeout(() => { if (!gotThisRound) firstToken.abort(); }, 25000);
       try {
         const timeout = AbortSignal.timeout(100000);
         const isGemini = attempt.provider === "gemini";
@@ -127,9 +129,9 @@ export async function* streamOpenRouter(opts: {
             }),
           },
           body: JSON.stringify({ model, messages, temperature: opts.temperature, stream: true, max_tokens: opts.maxTokens ?? 6000 }),
-          signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
+          signal: AbortSignal.any([timeout, firstToken.signal, ...(opts.signal ? [opts.signal] : [])]),
         });
-        if (!res.ok || !res.body) { lastErr = `Provider returned ${res.status}`; continue; }
+        if (!res.ok || !res.body) { clearTimeout(firstTokenTimer); lastErr = `Provider returned ${res.status}`; continue; }
         const reader = res.body.getReader();
         const dec = new TextDecoder();
         let buf = "";
@@ -154,9 +156,11 @@ export async function* streamOpenRouter(opts: {
             } catch { /* partial frame */ }
           }
         }
+        clearTimeout(firstTokenTimer);
         if (gotThisRound) break;
         lastErr = "Provider returned an empty response";
       } catch (e) {
+        clearTimeout(firstTokenTimer);
         if (opts.signal?.aborted) throw e; // user pressed Stop
         lastErr = (e as Error).name === "TimeoutError" || (e as Error).name === "AbortError"
           ? "Provider timed out" : (e as Error).message;
