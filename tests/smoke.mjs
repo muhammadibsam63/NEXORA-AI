@@ -7,7 +7,7 @@ import { parseFence, detectLanguage } from "../lib/code-utils.mjs";
 import { detectLanguage as detectLang, parseLanguageInstruction, parseLengthInstruction, resolveLanguage } from "../lib/language.mjs";
 import { checkEmailShape } from "../lib/email-check.mjs";
 import { makeChallenge, checkCode, checkToken, cooldownSeconds } from "../lib/verify-core.mjs";
-import { maxTokensFor, temperatureFor, needsFreshInfo, shouldContinue, searchQueryFor, relevantSources } from "../lib/quality.mjs";
+import { maxTokensFor, temperatureFor, needsFreshInfo, shouldContinue, searchQueryFor, relevantSources, providerPlan } from "../lib/quality.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 
@@ -44,6 +44,12 @@ check("fresh info: coding does not search", needsFreshInfo("ye code fix karo, la
 check("fresh info: conversation does not search", needsFreshInfo("tum kya kya kar sakte ho") === false);
 check("search query strips filler", searchQueryFor("What is the latest version of Next.js and what are its main new features?") === "latest version Next.js new features");
 check("relevant sources drops news homepages", relevantSources([{title:"Breaking News CNN",snippet:"headlines",url:"https://cnn.com"},{title:"Next.js Releases",snippet:"version 16",url:"https://nextjs.org"}], "latest version Next.js").length === 1);
+check("gemini preferred when key present", providerPlan({ geminiKey: "k", openRouterKey: "k2", model: "openrouter/free", openRouterChain: ["google/gemma-4-31b-it:free", "openrouter/free"] })[0].provider === "gemini");
+check("openrouter fallback after gemini", providerPlan({ geminiKey: "k", openRouterKey: "k2", model: "openrouter/free", openRouterChain: ["openrouter/free"] }).some((p) => p.provider === "openrouter"));
+check("no gemini key = openrouter only", providerPlan({ openRouterKey: "k2", model: "openrouter/free", openRouterChain: ["openrouter/free"] }).every((p) => p.provider === "openrouter"));
+check("explicit openrouter model honored first", providerPlan({ geminiKey: "k", openRouterKey: "k2", model: "z-ai/glm-5.3:free", openRouterChain: ["z-ai/glm-5.3:free"] })[0].model === "z-ai/glm-5.3:free");
+check("vision plan gemini first", providerPlan({ geminiKey: "k", openRouterKey: "k2", model: "google/gemma-4-31b-it:free", visionChain: ["google/gemma-4-31b-it:free"] })[0].provider === "gemini");
+check("gemini key rotation env1 then env2 then openrouter", (() => { const p = providerPlan({ geminiKeys: ["env1", "env2"], openRouterKey: "k", model: "openrouter/free", openRouterChain: ["openrouter/free"] }); return p[0].keySlot === "env1" && p.some((x) => x.keySlot === "env2") && p[p.length - 1].provider === "openrouter"; })());
 check("truncation auto-continue max 2", shouldContinue("length", 0) && shouldContinue("length", 1) && !shouldContinue("length", 2) && !shouldContinue("stop", 0));
 
 // unit: search URL builder + anti-bot block detection (regression: DDG 418)

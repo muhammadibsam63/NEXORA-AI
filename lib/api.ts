@@ -6,7 +6,7 @@ import { sandboxRoot } from "./coding";
 import { validateSignupEmail, emailConfigured } from "./email";
 import { issueVerification, verifyCode, verifyToken, verificationStatus, requestPasswordReset, resetPasswordWithCode, requestLoginOtp, loginWithOtp, requestMagicLink, loginWithMagicToken, requestEmailChange, confirmEmailChange } from "./verify";
 import { register, login, guestUser, createSession, sessionCookie, clearCookie, userFromRequest, publicUser, rateLimit, rateLimitKey, changePassword, currentSessionTokenHash, sessionMetaFromRequest, recordLoginEvent, LockoutError, verifyPassword } from "./auth";
-import { classify, routeModel, hasAIKey, streamOpenRouter, basicAnswer, languageAck, maxTokensFor, temperatureFor, needsFreshInfo, VISION_MODEL, VISION_CHAIN, DEEP_THINK_MODEL } from "./ai";
+import { classify, routeModel, hasAIKey, streamOpenRouter, basicAnswer, languageAck, maxTokensFor, temperatureFor, needsFreshInfo, VISION_MODEL, VISION_CHAIN, DEEP_THINK_MODEL, hasGeminiKey, geminiKeyCount, GEMINI_MODEL } from "./ai";
 import { buildChatSystemPrompt, buildCodingAssistPrompt, buildResearchSynthesisPrompt, buildDocumentQaPrompt, buildCreativePrompt } from "./prompts";
 import { resolveLanguage, parseLengthInstruction, type LanguageId } from "./language";
 import { MODELS, INTEGRATIONS, PROVIDERS, TOOLS } from "./registry";
@@ -34,14 +34,18 @@ function publicConv(c: Conversation) {
 /** Settings as the client may see them — the encrypted user key never leaves. */
 function publicSettings(userId: string) {
   const s = getSettings(userId);
-  const { apiKeyEnc, ...rest } = s;
-  return { ...rest, hasApiKey: !!apiKeyEnc, apiKeyMasked: maskSecret(apiKeyEnc) };
+  const { apiKeyEnc, geminiKeyEnc, ...rest } = s;
+  return { ...rest, hasApiKey: !!apiKeyEnc, apiKeyMasked: maskSecret(apiKeyEnc), hasGeminiKey: !!geminiKeyEnc, geminiKeyMasked: geminiKeyEnc ? "AIza••••••••••••" : "" };
 }
 function userApiKey(userId: string): string | undefined {
   const enc = getSettings(userId).apiKeyEnc;
   return enc ? decryptSecret(enc) || undefined : undefined;
 }
-const aiAvailable = (userId: string) => hasAIKey() || !!userApiKey(userId);
+function userGeminiKey(userId: string): string | undefined {
+  const enc = getSettings(userId).geminiKeyEnc;
+  return enc ? decryptSecret(enc) || undefined : undefined;
+}
+const aiAvailable = (userId: string) => hasAIKey() || hasGeminiKey() || !!userApiKey(userId) || !!userGeminiKey(userId);
 
 export async function handleApi(req: Request, parts: string[]): Promise<Response> {
   const method = req.method;
@@ -50,7 +54,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
   try {
     await ensureHydrated();
     // ---------- public ----------
-    if (route === "health") return json({ ok: true, app: "NEXORA AI", aiConfigured: hasAIKey(), dbMode: dbMode(), emailConfigured: emailConfigured(), googleConfigured: !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET), imageConfigured: !!process.env.IMAGE_PROVIDER_API_KEY, time: now() });
+    if (route === "health") return json({ ok: true, app: "NEXORA AI", aiConfigured: hasAIKey() || hasGeminiKey(), geminiConfigured: hasGeminiKey(), geminiKeys: geminiKeyCount(), dbMode: dbMode(), emailConfigured: emailConfigured(), googleConfigured: !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET), imageConfigured: !!process.env.IMAGE_PROVIDER_API_KEY, time: now() });
     // Public read-only shared conversation (token only; revocable by owner).
     const shareMatch = route.match(/^share\/([A-Za-z0-9_-]{20,})$/);
     if (shareMatch && method === "GET") {
@@ -218,7 +222,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
         if (aiAvailable(user.id) && r.findings.length) {
           try {
             let out = "";
-            for await (const chunk of streamOpenRouter({ model: "openrouter/free", apiKey: userApiKey(user.id), temperature: 0.4, maxTokens: 2500, messages: [
+            for await (const chunk of streamOpenRouter({ model: "openrouter/free", apiKey: userApiKey(user.id), geminiKey: userGeminiKey(user.id), temperature: 0.4, maxTokens: 2500, messages: [
               { role: "system", content: buildResearchSynthesisPrompt(resolveLanguage({ message: query, userPreference: getSettings(user.id).language }).language) },
               { role: "user", content: `Question: ${query}\n\nFindings:\n${r.findings.join("\n")}` },
             ] })) out += chunk;
@@ -265,7 +269,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
       if (aiAvailable(user.id)) {
         let out = "";
         const assistLang = resolveLanguage({ message: prompt, userPreference: getSettings(user.id).language }).language;
-        for await (const c of streamOpenRouter({ model: routeModel("coding", "medium", getSettings(user.id).defaultModel, assistLang), apiKey: userApiKey(user.id), temperature: 0.4, maxTokens: 8000, messages: [
+        for await (const c of streamOpenRouter({ model: routeModel("coding", "medium", getSettings(user.id).defaultModel, assistLang), apiKey: userApiKey(user.id), geminiKey: userGeminiKey(user.id), temperature: 0.4, maxTokens: 8000, messages: [
           { role: "system", content: buildCodingAssistPrompt(assistLang) },
           { role: "user", content: `${prompt}\n\nFile: ${body.path || "(none)"}\n\`\`\`\n${code.slice(0, 12000)}\n\`\`\`` },
         ] })) out += c;
@@ -300,7 +304,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
         const q = str(body.question, 1000);
         if (aiAvailable(user.id) && doc.text) {
           let out = "";
-          for await (const c of streamOpenRouter({ model: "openrouter/free", apiKey: userApiKey(user.id), temperature: 0.3, maxTokens: 2500, messages: [
+          for await (const c of streamOpenRouter({ model: "openrouter/free", apiKey: userApiKey(user.id), geminiKey: userGeminiKey(user.id), temperature: 0.3, maxTokens: 2500, messages: [
             { role: "system", content: buildDocumentQaPrompt(resolveLanguage({ message: q, userPreference: getSettings(user.id).language }).language) },
             { role: "user", content: `Document "${doc.name}":\n${doc.text.slice(0, 24000)}\n\nQuestion: ${q}` },
           ] })) out += c;
@@ -323,7 +327,7 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
         const system = tool === "image-prompt"
           ? "You are NEXORA's image prompt engineer. Turn the user's idea into ONE production-ready image generation prompt: subject, composition, lighting, lens/camera, style, color palette, mood, detail level, and a short negative prompt. Output the prompt in a code block, then 3 bullet notes on choices. Be specific, never generic."
           : buildCreativePrompt(tool, creativeLang);
-        for await (const c of streamOpenRouter({ model: routeModel("creative", "medium", getSettings(user.id).defaultModel, creativeLang), apiKey: userApiKey(user.id), temperature: 0.8, maxTokens: 4000, messages: [
+        for await (const c of streamOpenRouter({ model: routeModel("creative", "medium", getSettings(user.id).defaultModel, creativeLang), apiKey: userApiKey(user.id), geminiKey: userGeminiKey(user.id), temperature: 0.8, maxTokens: 4000, messages: [
           { role: "system", content: system }, { role: "user", content: prompt },
         ] })) content += c;
         if (!content.trim()) { content = basicCreative(tool, prompt); mode = "basic"; }
@@ -470,6 +474,20 @@ export async function handleApi(req: Request, parts: string[]): Promise<Response
         return json({ ok: true, settings: publicSettings(user.id) });
       }
       if (method === "GET") { const ps = publicSettings(user.id); return json({ hasApiKey: ps.hasApiKey, apiKeyMasked: ps.apiKeyMasked }); }
+    }
+    // user-supplied Gemini key: encrypted at rest, masked, never returned
+    if (route === "settings/gemini-key") {
+      if (method === "POST") {
+        const key = str(body.key, 300).trim();
+        if (key.length < 20 || /\s/.test(key)) return err("That does not look like an API key. Paste the full Gemini key.");
+        await mutate(() => { getSettings(user.id).geminiKeyEnc = encryptSecret(key); logActivity(user.id, "settings", "Personal Gemini key saved (encrypted)"); });
+        return json({ ok: true, settings: publicSettings(user.id) });
+      }
+      if (method === "DELETE") {
+        await mutate(() => { getSettings(user.id).geminiKeyEnc = undefined; logActivity(user.id, "settings", "Personal Gemini key removed"); });
+        return json({ ok: true, settings: publicSettings(user.id) });
+      }
+      if (method === "GET") { const ps = publicSettings(user.id); return json({ hasGeminiKey: ps.hasGeminiKey, geminiKeyMasked: ps.geminiKeyMasked }); }
     }
     if (route === "account/profile" && method === "PATCH") {
       const avatar = body.avatar !== undefined ? str(body.avatar, 400000) : undefined;
@@ -887,7 +905,10 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
     body.temperature !== undefined ? Number(body.temperature) : settings.temperature);
   const memories = settings.memoryEnabled ? db.memories.filter((m) => m.userId === user.id).slice(0, 12).map((m) => m.text) : [];
   const apiKey = userApiKey(user.id);
-  const aiOn = hasAIKey() || !!apiKey;
+  const geminiKey = userGeminiKey(user.id);
+  const aiOn = hasAIKey() || hasGeminiKey() || !!apiKey || !!geminiKey;
+  // Gemini preferred when configured (unless user picked an OpenRouter model).
+  if ((hasGeminiKey() || geminiKey) && (!validModel || validModel === "openrouter/free" || validModel.startsWith("gemini-"))) model = GEMINI_MODEL;
 
   // @mention context: only the user's own projects/memories, resolved server-side.
   const mentions = (body.mentions || {}) as Record<string, unknown>;
@@ -976,7 +997,7 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
             ? "\n\nDEEP THINK MODE: reason carefully and thoroughly before answering. Consider alternatives, edge cases and verification steps. Present a clear structured answer with your reasoning summarized — do not rush to a shallow answer."
             : "");
           for await (const chunk of streamOpenRouter({
-            model, apiKey, signal: req.signal, chain: images.length ? VISION_CHAIN : undefined,
+            model, apiKey, geminiKey, signal: req.signal, chain: images.length ? VISION_CHAIN : undefined,
             temperature: deepThink ? Math.min(temperature, 0.5) : temperature,
             maxTokens: Math.min(16000, maxTokensFor(cls.intent, cls.complexity, length) + (deepThink ? 4000 : 0)),
             messages: [

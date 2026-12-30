@@ -5,3 +5,6 @@ export function shouldContinue(finishReason: string | null | undefined, continua
 export const CONTINUE_INSTRUCTION: string;
 export function searchQueryFor(text: string): string;
 export function relevantSources<T extends { title?: string; snippet?: string; url?: string }>(sources: T[], query: string): T[];
+export const GEMINI_MODELS: string[];
+export const GEMINI_BASE_URL: string;
+export function providerPlan(opts: { geminiKey?: string; geminiKeys?: string[]; openRouterKey?: string; model?: string; visionChain?: string[]; openRouterChain?: string[] }): { provider: string; model: string; keySlot?: string }[];

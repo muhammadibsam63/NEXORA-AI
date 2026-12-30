@@ -450,7 +450,7 @@ interface SettingsData {
   temperature: number; searchEngine: string; browserHeadless: boolean; memoryEnabled: boolean;
   displayName: string; language: string; theme: string; fontSize: string; responseLength: string;
   historyEnabled: boolean; notifyTaskReminders: boolean; notifyProduct: boolean; onboardingDone: boolean;
-  hasApiKey?: boolean; apiKeyMasked?: string;
+  hasApiKey?: boolean; apiKeyMasked?: string; hasGeminiKey?: boolean; geminiKeyMasked?: string;
 }
 const SECTIONS = [
   { id: "profile", label: "Profile", icon: User },
@@ -485,6 +485,7 @@ export function Settings({ user, aiConfigured, go, onUser }: { user: UserInfo; a
   const [emailCode, setEmailCode] = useState("");
   const [emailStep, setEmailStep] = useState(0);
   const [apiKeyInput, setApiKeyInput] = useState("");
+  const [geminiKeyInput, setGeminiKeyInput] = useState("");
   const [deletePw, setDeletePw] = useState("");
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const toast = useToast();
@@ -842,6 +843,30 @@ export function Settings({ user, aiConfigured, go, onUser }: { user: UserInfo; a
             <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 12, lineHeight: 1.6 }}>
               Get a free key at openrouter.ai/keys. Never paste keys into chat — this field sends it straight to encrypted server storage.
             </p>
+            <div style={{ marginTop: 28 }}>
+              <Row title="Your Google Gemini key" desc={s.hasGeminiKey ? "Gemini is active and preferred for your chat, coding and image analysis." : "No Gemini key saved. Add one and Gemini becomes your preferred provider, with OpenRouter as fallback."}>
+                <span className={`chip ${s.hasGeminiKey ? "emerald" : "warn"}`}>{s.hasGeminiKey ? s.geminiKeyMasked : "Not set"}</span></Row>
+              <div style={{ display: "flex", gap: 9, marginTop: 16, flexWrap: "wrap" }}>
+                <input className="input" style={{ flex: "1 1 280px" }} type="password" value={geminiKeyInput}
+                  onChange={(e) => setGeminiKeyInput(e.target.value)} placeholder="AIza…" aria-label="Your Google Gemini API key" autoComplete="off" />
+                <button className="btn btn-primary" disabled={geminiKeyInput.trim().length < 20} onClick={async () => {
+                  try {
+                    const r = await api<{ settings: SettingsData }>("settings/gemini-key", { body: { key: geminiKeyInput.trim() } });
+                    setS(r.settings); setGeminiKeyInput("");
+                    toast("Gemini key saved (encrypted) — Gemini is now your preferred provider");
+                  } catch (e) { toast((e as Error).message, "error"); }
+                }}>Save Gemini key</button>
+                {s.hasGeminiKey && (
+                  <button className="btn btn-danger" onClick={async () => {
+                    const r = await api<{ settings: SettingsData }>("settings/gemini-key", { method: "DELETE" });
+                    setS(r.settings); toast("Gemini key removed");
+                  }}>Remove key</button>
+                )}
+              </div>
+              <p style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 12, lineHeight: 1.6 }}>
+                Create a free key in Google AI Studio (aistudio.google.com/apikey). Stored AES-256-GCM encrypted, shown only masked, never returned by the API.
+              </p>
+            </div>
           </>}
           {section === "usage" && <>
             <H>Usage</H>

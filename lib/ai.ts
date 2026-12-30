@@ -4,7 +4,7 @@
  */
 
 import { detectLanguage, type LanguageId } from "./language";
-import { maxTokensFor as qualityMaxTokens, shouldContinue, CONTINUE_INSTRUCTION } from "./quality";
+import { maxTokensFor as qualityMaxTokens, shouldContinue, CONTINUE_INSTRUCTION, providerPlan, GEMINI_MODELS, GEMINI_BASE_URL } from "./quality";
 export { temperatureFor, needsFreshInfo } from "./quality";
 
 export type Intent = "conversation" | "technical" | "coding" | "research" | "browser" | "document" | "creative" | "complex";
@@ -62,6 +62,9 @@ export function routeModel(intent: Intent, complexity: string, preferred: string
 }
 
 export const hasAIKey = () => !!process.env.OPENROUTER_API_KEY;
+export const hasGeminiKey = () => !!(process.env.GEMINI_API_KEY || process.env.GEMINI_API_KEY_2);
+export const geminiKeyCount = () => [process.env.GEMINI_API_KEY, process.env.GEMINI_API_KEY_2].filter(Boolean).length;
+export const GEMINI_MODEL = GEMINI_MODELS[0];
 /** Vision-capable free model (Gemma 4 is multimodal) for image attachments. */
 export const VISION_MODEL = "google/gemma-4-31b-it:free";
 /** Vision-only fallback chain — never send images to text-only models. */
@@ -87,27 +90,41 @@ export function maxTokensFor(intent: Intent, complexity: string, length?: "short
  */
 export type ChatMessageInput = { role: string; content: string | { type: string; text?: string; image_url?: { url: string } }[] };
 export async function* streamOpenRouter(opts: {
-  model: string; messages: ChatMessageInput[]; temperature: number; signal?: AbortSignal; maxTokens?: number; apiKey?: string; chain?: string[];
+  model: string; messages: ChatMessageInput[]; temperature: number; signal?: AbortSignal; maxTokens?: number; apiKey?: string; geminiKey?: string; chain?: string[];
 }): AsyncGenerator<string> {
-  const key = opts.apiKey || process.env.OPENROUTER_API_KEY;
-  if (!key) throw new Error("OPENROUTER_API_KEY is not configured");
-  const chain = opts.chain?.length ? [...new Set(opts.chain)] : modelChain(opts.model);
+  const openRouterKey = opts.apiKey || process.env.OPENROUTER_API_KEY;
+  const geminiKeyBySlot: Record<string, string | undefined> = {
+    user: opts.geminiKey,
+    env1: process.env.GEMINI_API_KEY,
+    env2: process.env.GEMINI_API_KEY_2,
+  };
+  const geminiSlots = ["user", "env1", "env2"].filter((s) => geminiKeyBySlot[s]);
+  if (!openRouterKey && !geminiSlots.length) throw new Error("No AI provider key is configured");
+  const plan = providerPlan({
+    geminiKeys: geminiSlots, openRouterKey, model: opts.model,
+    visionChain: opts.chain, openRouterChain: modelChain(opts.model),
+  });
   let lastErr = "";
   let messages = opts.messages;
   let produced = "";
   for (let continuation = 0; ; continuation++) {
     let finishReason: string | null = null;
     let gotThisRound = false;
-    for (const model of chain) {
+    for (const attempt of plan) {
+      const model = attempt.model;
       try {
         const timeout = AbortSignal.timeout(100000);
-        const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        const isGemini = attempt.provider === "gemini";
+        const res = await fetch(isGemini ? GEMINI_BASE_URL : "https://openrouter.ai/api/v1/chat/completions", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${key}`,
-            "HTTP-Referer": process.env.NEXT_PUBLIC_APP_URL || "https://nexora-ai.vercel.app",
-            "X-Title": "NEXORA AI",
+            Authorization: `Bearer ${isGemini ? geminiKeyBySlot[attempt.keySlot || "env1"] : openRouterKey}`,
+            // New-format Google keys (AQ. prefix) authenticate via x-goog-api-key.
+            ...(isGemini ? { "x-goog-api-key": geminiKeyBySlot[attempt.keySlot || "env1"] as string } : {
+              "HTTP-Referer": process.env.NEXT_PUBLIC_APP_URL || "https://nexora-ai.vercel.app",
+              "X-Title": "NEXORA AI",
+            }),
           },
           body: JSON.stringify({ model, messages, temperature: opts.temperature, stream: true, max_tokens: opts.maxTokens ?? 6000 }),
           signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
