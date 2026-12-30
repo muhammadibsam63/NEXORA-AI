@@ -7,6 +7,7 @@ import { parseFence, detectLanguage } from "../lib/code-utils.mjs";
 import { detectLanguage as detectLang, parseLanguageInstruction, parseLengthInstruction, resolveLanguage } from "../lib/language.mjs";
 import { checkEmailShape } from "../lib/email-check.mjs";
 import { makeChallenge, checkCode, checkToken, cooldownSeconds } from "../lib/verify-core.mjs";
+import { maxTokensFor, temperatureFor, needsFreshInfo, shouldContinue } from "../lib/quality.mjs";
 import crypto from "node:crypto";
 import fs from "node:fs";
 
@@ -31,6 +32,17 @@ async function req(path, opts = {}) {
   try { data = JSON.parse(text); } catch { data = { raw: text }; }
   return { status: res.status, data, text };
 }
+
+// unit: round 7 answer quality (params, fresh-info, truncation)
+check("coding temperature capped low", temperatureFor("coding", 0.7) === 0.35 && temperatureFor("coding", null) === 0.2);
+check("technical/research temperature capped", temperatureFor("technical", 1.4) === 0.5 && temperatureFor("research", 0.7) === 0.45);
+check("creative/conversation honor user temperature", temperatureFor("creative", 1.2) === 1.2 && temperatureFor("conversation", 1.4) === 1.4);
+check("max tokens generous, no truncation", maxTokensFor("coding", "complex", null) === 12000 && maxTokensFor("technical", "medium", null) === 6000 && maxTokensFor("conversation", "simple", "short") === 600);
+check("fresh info: latest version searches", needsFreshInfo("What is the latest version of Next.js?") === true);
+check("fresh info: roman urdu price searches", needsFreshInfo("aaj dollar ka rate kya hai") === true);
+check("fresh info: coding does not search", needsFreshInfo("ye code fix karo, latest React use karo") === false);
+check("fresh info: conversation does not search", needsFreshInfo("tum kya kya kar sakte ho") === false);
+check("truncation auto-continue max 2", shouldContinue("length", 0) && shouldContinue("length", 1) && !shouldContinue("length", 2) && !shouldContinue("stop", 0));
 
 // unit: search URL builder + anti-bot block detection (regression: DDG 418)
 check("search URL defaults to Bing", searchUrl(undefined, "Karachi weather") === "https://www.bing.com/search?q=Karachi%20weather");
@@ -572,7 +584,7 @@ check("health reports dbMode + emailConfigured", typeof r.data.dbMode === "strin
 
   // --- model picker / creativity / length / deep think / vision honest ---
   c = await chat("calculate 5*5", { model: "z-ai/glm-5.3:free", temperature: 1.4, responseLength: "short" });
-  check("model picker honored server-side", c.meta?.model === "z-ai/glm-5.3:free" && c.meta?.temperature === 1.4 && c.meta?.responseLength === "short", JSON.stringify(c.meta));
+  check("model picker honored, technical temperature capped (round 7)", c.meta?.model === "z-ai/glm-5.3:free" && c.meta?.temperature === 0.5 && c.meta?.responseLength === "short", JSON.stringify(c.meta));
   c = await chat("calculate 5*5", { model: "fake/model-xyz" });
   check("unknown model falls back to routing", c.meta?.model !== "fake/model-xyz", JSON.stringify(c.meta));
   c = await chat("Explain recursion", { deepThink: true });

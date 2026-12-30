@@ -4,6 +4,8 @@
  */
 
 import { detectLanguage, type LanguageId } from "./language";
+import { maxTokensFor as qualityMaxTokens, shouldContinue, CONTINUE_INSTRUCTION } from "./quality";
+export { temperatureFor, needsFreshInfo } from "./quality";
 
 export type Intent = "conversation" | "technical" | "coding" | "research" | "browser" | "document" | "creative" | "complex";
 export type { LanguageId };
@@ -15,12 +17,14 @@ export function classify(text: string): { intent: Intent; complexity: "simple" |
   let intent: Intent = "conversation";
   if (/(https?:\/\/|open (the )?(website|site|page|browser)|browse|go to|visit|click|search (on|in) (google|youtube|the web))/.test(t)) intent = "browser";
   else if (/(research|investigate|compare|sources|latest|news|market|report on|deep dive|find information)/.test(t)) intent = "research";
-  else if (/(code|function|bug|debug|error|typescript|javascript|python|react|next\.?js|api|database|sql|algorithm|compile|refactor|program)/.test(t)) intent = "coding";
+  else if (/(code|function|bug|debug|error|typescript|javascript|python|react|next\.?js|api|database|sql|algorithm|compile|refactor|program|app banao|website banao|code (likho|do|banao)|ye code)/.test(t)) intent = "coding";
   else if (/(document|pdf|file|csv|spreadsheet|docx|summarize (this|the)|attached)/.test(t)) intent = "document";
-  else if (/(write|story|poem|essay|draft|brainstorm|idea|content|blog|script|caption|rewrite)/.test(t)) intent = "creative";
-  else if (/(explain|how does|why does|what is|difference between|architecture|system design|physics|math|calculate)/.test(t)) intent = "technical";
+  else if (/(write|story|poem|essay|draft|brainstorm|idea|content|blog|script|caption|rewrite|kahani|mazmoon)/.test(t)) intent = "creative";
+  else if (/(explain|how does|why does|what is|difference between|architecture|system design|physics|math|calculate|samjhao|samjha do|kya hota hai|kaise kaam|farq|muqabla|compare)/.test(t)) intent = "technical";
   const words = text.split(/\s+/).length;
-  const complexity = words > 90 || /(step by step|complete|full|entire|multi|plan|strategy|build)/.test(t) ? "complex" : words > 30 ? "medium" : "simple";
+  const complexity = words > 90 || /(step by step|complete|full|entire|multi|plan|strategy|build|banao|detail|tafseel|all information|sari information|compare|difference)/.test(t)
+    ? "complex"
+    : words > 25 || intent === "technical" || intent === "coding" ? "medium" : "simple";
   if (complexity === "complex" && intent === "conversation") intent = "complex";
   return { intent, complexity, language: detectLanguage(text).language };
 }
@@ -35,7 +39,13 @@ export function classify(text: string): { intent: Intent; complexity: "simple" |
  * Every route falls back through FALLBACK_CHAIN ending in openrouter/free,
  * so a stale/rate-limited model can never down the feature.
  */
-export const FALLBACK_CHAIN = ["z-ai/glm-5.3:free", "openrouter/free"];
+export const FALLBACK_CHAIN = ["z-ai/glm-5.3:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free"];
+
+/** Ordered model chain for a primary route: alternate strong free model, then router. */
+export function modelChain(primary: string): string[] {
+  const alternate = primary === "z-ai/glm-5.3:free" ? "google/gemma-4-31b-it:free" : "z-ai/glm-5.3:free";
+  return [...new Set([primary, alternate, "nvidia/nemotron-3-ultra-550b-a55b:free", "openrouter/free"])];
+}
 
 export function routeModel(intent: Intent, complexity: string, preferred: string, language: LanguageId = "en"): string {
   if (preferred && preferred !== "openrouter/free") return preferred;
@@ -59,73 +69,88 @@ export const DEEP_THINK_MODEL = "z-ai/glm-5.3:free";
 
 // System instructions live in lib/prompts.ts (central architecture).
 
-/** Output budget by intent/complexity/length instruction. */
+/** Output budget by intent/complexity/length (lib/quality.mjs, unit-tested). */
 export function maxTokensFor(intent: Intent, complexity: string, length?: "short" | "detail" | null): number {
-  if (length === "short") return 500;
-  if (intent === "coding" || intent === "complex") return 8000;
-  if (complexity === "complex" || length === "detail") return 6000;
-  if (complexity === "medium" || intent === "research" || intent === "creative" || intent === "technical") return 3500;
-  return 1500;
+  return qualityMaxTokens(intent, complexity, length);
 }
 
-/** Stream from OpenRouter with fallback chain. Yields text chunks. */
+/**
+ * Stream from OpenRouter with model fallback chain + truncation auto-continue.
+ * - Free models are slow: 100s per-attempt timeout (was 45s, which aborted
+ *   mid-answer and produced empty replies); a timeout falls through to the
+ *   next model instead of killing the reply. Only a user abort propagates.
+ * - If the provider stops with finish_reason="length", the answer is
+ *   continued seamlessly (max 2 continuations) so code/explanations never
+ *   end mid-sentence.
+ */
 export type ChatMessageInput = { role: string; content: string | { type: string; text?: string; image_url?: { url: string } }[] };
 export async function* streamOpenRouter(opts: {
   model: string; messages: ChatMessageInput[]; temperature: number; signal?: AbortSignal; maxTokens?: number; apiKey?: string;
 }): AsyncGenerator<string> {
   const key = opts.apiKey || process.env.OPENROUTER_API_KEY;
   if (!key) throw new Error("OPENROUTER_API_KEY is not configured");
-  const chain = [...new Set([opts.model, "openrouter/free"])]; // short chain: serverless time budget
+  const chain = modelChain(opts.model);
   let lastErr = "";
-  // Free-tier providers occasionally return 200 with an empty stream under
-  // rate pressure; one full-chain retry with backoff clears most of those.
-  for (let attempt = 0; attempt < 2; attempt++) {
-   if (attempt > 0) await new Promise((r) => setTimeout(r, 1500));
-   for (const model of chain) {
-    try {
-      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${key}`,
-          "HTTP-Referer": process.env.NEXT_PUBLIC_APP_URL || "https://nexora-ai.vercel.app",
-          "X-Title": "NEXORA AI",
-        },
-        body: JSON.stringify({ model, messages: opts.messages, temperature: opts.temperature, stream: true, max_tokens: opts.maxTokens ?? 3500 }),
-        signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(45000)]) : AbortSignal.timeout(45000),
-      });
-      if (!res.ok || !res.body) { lastErr = `Provider returned ${res.status}`; continue; }
-      const reader = res.body.getReader();
-      const dec = new TextDecoder();
-      let buf = ""; let got = false;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const lines = buf.split("\n"); buf = lines.pop() || "";
-        for (const line of lines) {
-          const s = line.trim();
-          if (!s.startsWith("data:")) continue;
-          const data = s.slice(5).trim();
-          if (data === "[DONE]") continue;
-          try {
-            const j = JSON.parse(data);
-            const raw = j.choices?.[0]?.delta?.content;
-            const delta = typeof raw === "string" ? raw
-              : Array.isArray(raw) ? raw.map((part: { text?: string }) => part?.text || "").join("") : "";
-            if (delta) { got = true; yield delta; }
-          } catch { /* partial frame */ }
+  let messages = opts.messages;
+  let produced = "";
+  for (let continuation = 0; ; continuation++) {
+    let finishReason: string | null = null;
+    let gotThisRound = false;
+    for (const model of chain) {
+      try {
+        const timeout = AbortSignal.timeout(100000);
+        const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${key}`,
+            "HTTP-Referer": process.env.NEXT_PUBLIC_APP_URL || "https://nexora-ai.vercel.app",
+            "X-Title": "NEXORA AI",
+          },
+          body: JSON.stringify({ model, messages, temperature: opts.temperature, stream: true, max_tokens: opts.maxTokens ?? 6000 }),
+          signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
+        });
+        if (!res.ok || !res.body) { lastErr = `Provider returned ${res.status}`; continue; }
+        const reader = res.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const lines = buf.split("\n"); buf = lines.pop() || "";
+          for (const line of lines) {
+            const s = line.trim();
+            if (!s.startsWith("data:")) continue;
+            const data = s.slice(5).trim();
+            if (data === "[DONE]") continue;
+            try {
+              const j = JSON.parse(data);
+              const choice = j.choices?.[0];
+              if (choice?.finish_reason) finishReason = choice.finish_reason;
+              const raw = choice?.delta?.content;
+              const delta = typeof raw === "string" ? raw
+                : Array.isArray(raw) ? raw.map((part: { text?: string }) => part?.text || "").join("") : "";
+              if (delta) { gotThisRound = true; produced += delta; yield delta; }
+            } catch { /* partial frame */ }
+          }
         }
+        if (gotThisRound) break;
+        lastErr = "Provider returned an empty response";
+      } catch (e) {
+        if (opts.signal?.aborted) throw e; // user pressed Stop
+        lastErr = (e as Error).name === "TimeoutError" || (e as Error).name === "AbortError"
+          ? "Provider timed out" : (e as Error).message;
+        if (gotThisRound) break; // partial answer already streamed; keep it
       }
-      if (got) return;
-      lastErr = "Provider returned an empty response";
-    } catch (e) {
-      if ((e as Error).name === "AbortError") throw e;
-      lastErr = (e as Error).message;
     }
-   }
+    if (!gotThisRound) {
+      if (produced) return; // keep partial rather than erroring over it
+      throw new Error(`AI provider unavailable (${lastErr}). Check the OpenRouter key and model in Integrations.`);
+    }
+    if (!shouldContinue(finishReason, continuation)) return;
+    messages = [...opts.messages, { role: "assistant", content: produced }, { role: "user", content: CONTINUE_INSTRUCTION }];
   }
-  throw new Error(`AI provider unavailable (${lastErr}). Check the OpenRouter key and model in Integrations.`);
 }
 
 /** Safe arithmetic evaluator for Basic mode (no eval). */

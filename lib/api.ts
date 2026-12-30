@@ -6,7 +6,7 @@ import { sandboxRoot } from "./coding";
 import { validateSignupEmail, emailConfigured } from "./email";
 import { issueVerification, verifyCode, verifyToken, verificationStatus, requestPasswordReset, resetPasswordWithCode, requestLoginOtp, loginWithOtp, requestMagicLink, loginWithMagicToken, requestEmailChange, confirmEmailChange } from "./verify";
 import { register, login, guestUser, createSession, sessionCookie, clearCookie, userFromRequest, publicUser, rateLimit, rateLimitKey, changePassword, currentSessionTokenHash, sessionMetaFromRequest, recordLoginEvent, LockoutError, verifyPassword } from "./auth";
-import { classify, routeModel, hasAIKey, streamOpenRouter, basicAnswer, languageAck, maxTokensFor, VISION_MODEL, DEEP_THINK_MODEL } from "./ai";
+import { classify, routeModel, hasAIKey, streamOpenRouter, basicAnswer, languageAck, maxTokensFor, temperatureFor, needsFreshInfo, VISION_MODEL, DEEP_THINK_MODEL } from "./ai";
 import { buildChatSystemPrompt, buildCodingAssistPrompt, buildResearchSynthesisPrompt, buildDocumentQaPrompt, buildCreativePrompt } from "./prompts";
 import { resolveLanguage, parseLengthInstruction, type LanguageId } from "./language";
 import { MODELS, INTEGRATIONS, PROVIDERS, TOOLS } from "./registry";
@@ -870,7 +870,10 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
   const validModel = MODELS.some((m) => m.id === requestedModel) || (settings.customModel && requestedModel === settings.customModel)
     ? requestedModel : "";
   const deepThink = body.deepThink === true;
-  const webSearchOn = body.webSearch === true;
+  // Auto web grounding: current/factual questions search even without the
+  // toggle (ChatGPT-style); coding/conversational never auto-searches.
+  const autoSearch = body.webSearch !== true && needsFreshInfo(message);
+  const webSearchOn = body.webSearch === true || autoSearch;
   const images = Array.isArray(body.images)
     ? (body.images as Record<string, unknown>[]).slice(0, 4)
         .map((i) => ({ name: str(i.name, 160) || "image", dataUrl: str(i.dataUrl, 3_000_000) }))
@@ -879,9 +882,9 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
   let model = routeModel(cls.intent, deepThink ? "complex" : cls.complexity, validModel || settings.customModel || settings.defaultModel, lang.language);
   if (deepThink && (!validModel || validModel === "openrouter/free")) model = DEEP_THINK_MODEL;
   if (images.length) model = VISION_MODEL;
-  const temperature = body.temperature !== undefined
-    ? Math.min(2, Math.max(0, Number(body.temperature) || 0.7))
-    : (cls.intent === "conversation" || cls.intent === "technical") ? Math.min(settings.temperature, 0.45) : settings.temperature;
+  // Intent-tuned temperature: composer default (0.7) must not make coding hot.
+  const temperature = temperatureFor(cls.intent,
+    body.temperature !== undefined ? Number(body.temperature) : settings.temperature);
   const memories = settings.memoryEnabled ? db.memories.filter((m) => m.userId === user.id).slice(0, 12).map((m) => m.text) : [];
   const apiKey = userApiKey(user.id);
   const aiOn = hasAIKey() || !!apiKey;
@@ -910,7 +913,7 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
   const stream = new ReadableStream({
     async start(controller) {
       const send = (obj: unknown) => { try { controller.enqueue(encoder.encode(`data: ${JSON.stringify(obj)}\n\n`)); } catch { /* client gone */ } };
-      const meta = { intent: cls.intent, complexity: cls.complexity, language: lang.language, languageSource: lang.source, model, selectedModel: validModel || "openrouter/free", agent, mode: aiOn ? "ai" : "basic", conversationId: conv?.id || null, temporary, deepThink, webSearch: webSearchOn, vision: images.length > 0, temperature, responseLength: lengthPref };
+      const meta = { intent: cls.intent, complexity: cls.complexity, language: lang.language, languageSource: lang.source, model, selectedModel: validModel || "openrouter/free", agent, mode: aiOn ? "ai" : "basic", conversationId: conv?.id || null, temporary, deepThink, webSearch: webSearchOn, autoSearch, vision: images.length > 0, temperature, responseLength: lengthPref };
       send({ type: "meta", ...meta });
       let full = "";
       let sources: { title: string; url: string; snippet: string }[] = [];
@@ -972,7 +975,7 @@ async function chatStream(req: Request, user: User, body: Record<string, unknown
           for await (const chunk of streamOpenRouter({
             model, apiKey, signal: req.signal,
             temperature: deepThink ? Math.min(temperature, 0.5) : temperature,
-            maxTokens: Math.min(12000, maxTokensFor(cls.intent, cls.complexity, length) + (deepThink ? 4000 : 0)),
+            maxTokens: Math.min(16000, maxTokensFor(cls.intent, cls.complexity, length) + (deepThink ? 4000 : 0)),
             messages: [
               { role: "system", content: buildChatSystemPrompt({ name: user.name, memories, intent: cls.intent, language: lang.language, length, aiConfigured: true }) + systemExtra },
               ...history,
