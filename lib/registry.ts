@@ -30,7 +30,7 @@ export interface ModelDef {
 // every route falls back to openrouter/free.
 export const MODELS: ModelDef[] = [
   { id: "openrouter/free", label: "Auto · Smart Routing", provider: "openrouter", note: "NEXORA picks the best free model per request", capabilities: ["chat", "tools"] },
-  { id: "google/gemma-4-31b-it:free", label: "Gemma 4 31B · Free", provider: "openrouter", note: "Multilingual — best Roman Urdu/Urdu grammar", capabilities: ["chat", "reasoning", "tools"] },
+  { id: "google/gemma-4-31b-it:free", label: "Gemma 4 31B · Free", provider: "openrouter", note: "Multilingual + vision — best Roman Urdu/Urdu grammar, reads images", capabilities: ["chat", "reasoning", "tools", "vision"] },
   { id: "z-ai/glm-5.3:free", label: "GLM 5.3 · Free", provider: "openrouter", note: "Coding + deep reasoning specialist", capabilities: ["chat", "coding", "reasoning", "tools"] },
   { id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "Nemotron 3 Ultra · Free", provider: "openrouter", note: "Large reasoning model", capabilities: ["chat", "reasoning"] },
 ];
@@ -57,6 +57,7 @@ export const INTEGRATIONS: IntegrationDef[] = [
   { name: "Document parsing (PDF/DOCX/XLSX)", env: "—", purpose: "Document Intelligence extraction", free: "Free (open source)", status: () => "Configured" },
   { name: "Image generation", env: "IMAGE_PROVIDER_API_KEY", purpose: "Creative Studio image generation", free: "Provider-dependent", status: () => process.env.IMAGE_PROVIDER_API_KEY ? "Configured" : "Pending" },
   { name: "Email verification (Brevo)", env: "BREVO_API_KEY + EMAIL_FROM", purpose: "6-digit code + verify link on signup, verified badge", free: "Free tier (300 emails/day)", status: () => (process.env.BREVO_API_KEY && process.env.EMAIL_FROM) ? "Configured" : "Pending" },
+  { name: "Google sign-in (OAuth)", env: "GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET", purpose: "One-tap Google sign-in on the login page (button stays in an honest setup-required state until configured)", free: "Free (Google Cloud OAuth client)", status: () => (process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET) ? "Configured" : "Pending" },
   { name: "Cloud database (MongoDB Atlas)", env: "MONGODB_URI", purpose: "Durable accounts, chat history and data across serverless instances (local store is durable on desktop)", free: "Free M0 cluster", status: () => process.env.MONGODB_URI ? "Configured" : "Pending" },
 ];
 

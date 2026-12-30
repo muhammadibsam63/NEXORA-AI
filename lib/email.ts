@@ -43,9 +43,9 @@ async function sendBrevo(opts: {
     <p style="color:#A0A5AA;font-size:12px;letter-spacing:.18em;margin:4px 0 28px">INTELLIGENCE BEYOND BOUNDARIES</p>
     <h1 style="font-size:24px;margin:0 0 12px">${opts.heading}</h1>
     <p style="color:#C9CDD2;line-height:1.65;font-size:15px">Hi ${safeName}, ${opts.intro}</p>
-    <div style="background:#191C20;border:1px solid rgba(255,255,255,.09);border-radius:16px;padding:22px;text-align:center;margin:24px 0">
+    ${opts.code ? `<div style="background:#191C20;border:1px solid rgba(255,255,255,.09);border-radius:16px;padding:22px;text-align:center;margin:24px 0">
       <span style="font-size:34px;font-weight:800;letter-spacing:.35em;color:#20D6A0">${opts.code}</span>
-    </div>
+    </div>` : ""}
     <p><a href="${opts.link}" style="display:inline-block;background:linear-gradient(125deg,#20D6A0,#31AFC0,#6955E8);color:#08110d;font-weight:700;text-decoration:none;padding:13px 26px;border-radius:12px">${opts.linkLabel}</a></p>
     <p style="color:#92949C;font-size:13px;line-height:1.6;margin-top:28px">${opts.footer}</p>
   </div></body></html>`;
@@ -127,4 +127,34 @@ export async function validateSignupEmail(email: string): Promise<{ ok: boolean;
       return { ok: false, error: "This email domain cannot receive email. Check the address and try again." };
     return { ok: true }; // timeout / resolver hiccup — do not block real users
   }
+}
+
+export async function sendLoginOtpEmail(opts: { userId: string; to: string; name: string; code: string; link: string }) {
+  return sendBrevo({ ...opts, kind: "login-otp",
+    subject: "Your NEXORA AI sign-in code",
+    heading: "Sign in to NEXORA AI",
+    intro: "use this one-time code to sign in. It expires in 10 minutes.",
+    linkLabel: "Open NEXORA AI sign-in",
+    footer: "If you did not request this code, ignore this email and consider changing your password. Never share this code.",
+    text: `Hi ${opts.name}, your NEXORA AI sign-in code is ${opts.code}. It expires in 10 minutes.` });
+}
+
+export async function sendMagicLinkEmail(opts: { userId: string; to: string; name: string; link: string }) {
+  return sendBrevo({ ...opts, code: "", kind: "magic-link",
+    subject: "Your NEXORA AI magic sign-in link",
+    heading: "Sign in with one click",
+    intro: "tap the button below to sign in to NEXORA AI. The link works once and expires in 10 minutes.",
+    linkLabel: "Sign in to NEXORA AI",
+    footer: "If you did not request this link, ignore this email — nobody can sign in without it. Never forward it.",
+    text: `Hi ${opts.name}, sign in to NEXORA AI with this single-use link (expires in 10 minutes): ${opts.link}` });
+}
+
+export async function sendEmailChangeEmail(opts: { userId: string; to: string; name: string; code: string; link: string }) {
+  return sendBrevo({ ...opts, kind: "email-change",
+    subject: "Confirm your new NEXORA AI email",
+    heading: "Confirm your new email",
+    intro: "use this code to confirm this address as your new NEXORA AI account email. It expires in 10 minutes.",
+    linkLabel: "Open NEXORA AI settings",
+    footer: "If you did not request an email change, ignore this message — your account email stays unchanged.",
+    text: `Hi ${opts.name}, your NEXORA AI email-change confirmation code is ${opts.code}. It expires in 10 minutes.` });
 }

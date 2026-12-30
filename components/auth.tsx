@@ -1,6 +1,6 @@
 "use client";
 import React, { useEffect, useRef, useState } from "react";
-import { Globe, Telescope, ShieldCheck, Zap, Eye, EyeOff, ArrowRight, Sparkles, Check, AlertCircle, User, Mail, Lock, ArrowLeft, KeyRound, RefreshCw } from "lucide-react";
+import { Globe, Telescope, ShieldCheck, Zap, Eye, EyeOff, ArrowRight, Sparkles, Check, AlertCircle, User, Mail, Lock, ArrowLeft, KeyRound, RefreshCw, Wand2, Timer, Chrome } from "lucide-react";
 import gsap from "gsap";
 import { api, type UserInfo } from "@/lib/client";
 import { Emblem, Spinner, useToast } from "./ui";
@@ -40,6 +40,9 @@ export function AuthBrandPanel({ aiConfigured }: { aiConfigured: boolean }) {
               <div><b>{f.t}</b><p>{f.d}</p></div>
             </div>
           ))}
+        </div>
+        <div className="auth-chips gs-anim" aria-hidden>
+          <span>AI Chat</span><span>Browser Agent</span><span>Deep Research</span><span>Canvas</span><span>Memory</span>
         </div>
         <p className="auth-foot gs-anim">THINK SMARTER · ACT FASTER · GO BEYOND</p>
       </div>
@@ -92,14 +95,21 @@ export function PasswordInput(props: {
   error?: string; autoComplete: string; placeholder?: string; onEnter?: () => void;
 }) {
   const [show, setShow] = useState(false);
+  const [caps, setCaps] = useState(false);
   return (
+    <>
     <AuthInput
       id={props.id} label={props.label} icon={Lock} error={props.error}
       inputProps={{
         type: show ? "text" : "password", value: props.value, placeholder: props.placeholder || "••••••••",
         autoComplete: props.autoComplete,
         onChange: (e) => props.onChange(e.target.value),
-        onKeyDown: (e) => { if (e.key === "Enter" && props.onEnter) props.onEnter(); },
+        onKeyDown: (e) => {
+          setCaps(e.getModifierState?.("CapsLock") || false);
+          if (e.key === "Enter" && props.onEnter) props.onEnter();
+        },
+        onKeyUp: (e) => setCaps(e.getModifierState?.("CapsLock") || false),
+        onBlur: () => setCaps(false),
       }}
       right={
         <button type="button" className="auth-eye" onClick={() => setShow(!show)}
@@ -108,6 +118,8 @@ export function PasswordInput(props: {
         </button>
       }
     />
+    {caps && <p className="caps-warning" role="status"><AlertCircle size={13} /> Caps Lock is on</p>}
+    </>
   );
 }
 
@@ -177,9 +189,10 @@ export function CodeBoxes({ digits, setDigits, error, shake }: {
   );
 }
 
-export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
+export function AuthPage({ mode, aiConfigured, googleConfigured = false, onAuth, goWorkspace, goAuth }: {
   mode: "login" | "signup" | "forgot";
   aiConfigured: boolean;
+  googleConfigured?: boolean;
   onAuth: (u: UserInfo) => void;
   goWorkspace: () => void;
   goAuth: (m: "login" | "signup" | "forgot") => void;
@@ -197,10 +210,18 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
   const [shake, setShake] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [notice, setNotice] = useState("");
+  const [loginMethod, setLoginMethod] = useState<"password" | "otp" | "magic">("password");
+  const [otpStep, setOtpStep] = useState<1 | 2>(1);
+  const [lockedSeconds, setLockedSeconds] = useState(0);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search).get("email");
     if (q) setEmail(q);
   }, []);
+  useEffect(() => {
+    if (lockedSeconds <= 0) return;
+    const iv = setInterval(() => setLockedSeconds((c) => Math.max(0, c - 1)), 1000);
+    return () => clearInterval(iv);
+  }, [lockedSeconds > 0]);
   useEffect(() => {
     if (cooldown <= 0) return;
     const iv = setInterval(() => setCooldown((c) => Math.max(0, c - 1)), 1000);
@@ -214,6 +235,7 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
     const ctx = gsap.context(() => {
       gsap.fromTo(".gs-anim", { y: 22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.75, stagger: 0.07, ease: "power3.out" });
       gsap.to(".auth-orb", { y: -26, x: 18, duration: 6, repeat: -1, yoyo: true, ease: "sine.inOut" });
+      gsap.to(".auth-chips span", { y: -5, duration: 2.2, stagger: 0.28, repeat: -1, yoyo: true, ease: "sine.inOut" });
     }, rootRef);
     return () => ctx.revert();
   }, [mode]);
@@ -229,6 +251,7 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
   };
 
   const submit = async () => {
+    if (lockedSeconds > 0) { setFormError(`Account locked. Try again in ${lockedSeconds}s, or use an email code.`); return; }
     setFormError("");
     if (!validate()) return;
     setBusy(mode);
@@ -240,8 +263,48 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
       toast(mode === "signup" ? `Welcome to NEXORA, ${r.user.name.split(" ")[0]}` : `Welcome back, ${r.user.name.split(" ")[0]}`);
       onAuth(r.user);
     } catch (err) {
-      setFormError((err as Error).message);
+      const e = err as Error & { data?: { lockedSeconds?: number } };
+      if (e.data?.lockedSeconds) setLockedSeconds(e.data.lockedSeconds);
+      setFormError(e.message);
     }
+    setBusy("");
+  };
+
+  const sendOtp = async () => {
+    setFormError(""); setNotice("");
+    if (!emailOk(email)) { setErrors({ email: "Enter a valid email address." }); return; }
+    setErrors({}); setBusy("otp");
+    try {
+      const r = await api<{ message: string; emailConfigured: boolean }>("auth/otp/request", { body: { email } });
+      if (!r.emailConfigured) setFormError("Email sending is not configured yet on this deployment, so a sign-in code cannot be sent right now. Use your password instead.");
+      else { setNotice(r.message); setOtpStep(2); setCooldown(60); }
+    } catch (err) { setFormError((err as Error).message); }
+    setBusy("");
+  };
+  const submitOtp = async () => {
+    setFormError("");
+    const code = digits.join("");
+    if (code.length !== 6) { setErrors({ code: "Enter the 6-digit code from your email." }); return; }
+    setErrors({}); setBusy("otp-login");
+    try {
+      const r = await api<{ user: UserInfo }>("auth/otp/login", { body: { email, code, remember } });
+      toast(`Welcome back, ${r.user.name.split(" ")[0]}`);
+      onAuth(r.user);
+    } catch (err) {
+      setFormError((err as Error).message);
+      setShake(true); setTimeout(() => setShake(false), 500);
+    }
+    setBusy("");
+  };
+  const sendMagic = async () => {
+    setFormError(""); setNotice("");
+    if (!emailOk(email)) { setErrors({ email: "Enter a valid email address." }); return; }
+    setErrors({}); setBusy("magic");
+    try {
+      const r = await api<{ message: string; emailConfigured: boolean }>("auth/magic/request", { body: { email } });
+      if (!r.emailConfigured) setFormError("Email sending is not configured yet on this deployment, so a magic link cannot be sent right now. Use your password instead.");
+      else { setNotice(r.message); setCooldown(60); }
+    } catch (err) { setFormError((err as Error).message); }
     setBusy("");
   };
 
@@ -319,7 +382,21 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
                 : "Sign in to your intelligent workspace."}
           </p>
 
-          <form noValidate onSubmit={(e) => { e.preventDefault(); if (mode === "forgot") { resetStep === 1 ? sendResetCode() : submitReset(); } else submit(); }}>
+          {mode === "login" && (
+            <div className="auth-methods gs-anim" role="tablist" aria-label="Sign-in method">
+              <button type="button" role="tab" aria-selected={loginMethod === "password"} className={loginMethod === "password" ? "on" : ""}
+                onClick={() => { setLoginMethod("password"); setFormError(""); setNotice(""); }}><Lock size={14} /> Password</button>
+              <button type="button" role="tab" aria-selected={loginMethod === "otp"} className={loginMethod === "otp" ? "on" : ""}
+                onClick={() => { setLoginMethod("otp"); setOtpStep(1); setFormError(""); setNotice(""); }}><KeyRound size={14} /> Email code</button>
+              <button type="button" role="tab" aria-selected={loginMethod === "magic"} className={loginMethod === "magic" ? "on" : ""}
+                onClick={() => { setLoginMethod("magic"); setFormError(""); setNotice(""); }}><Wand2 size={14} /> Magic link</button>
+            </div>
+          )}
+          <form noValidate onSubmit={(e) => { e.preventDefault();
+            if (mode === "forgot") { resetStep === 1 ? sendResetCode() : submitReset(); }
+            else if (mode === "login" && loginMethod === "otp") { otpStep === 1 ? sendOtp() : submitOtp(); }
+            else if (mode === "login" && loginMethod === "magic") { sendMagic(); }
+            else submit(); }}>
             <div className="auth-fields">
               {mode === "forgot" && resetStep === 2 && (
                 <>
@@ -333,15 +410,33 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
                     error={errors.confirm} autoComplete="new-password" placeholder="Repeat your new password" />
                 </>
               )}
+              {mode === "login" && loginMethod === "otp" && otpStep === 2 && (
+                <>
+                  {notice && <div className="auth-success" role="status"><Check size={16} style={{ flexShrink: 0, marginTop: 1 }} /><span>{notice}</span></div>}
+                  <p style={{ fontSize: 13.5, color: "var(--text-secondary)", textAlign: "center" }}>Enter the code sent to <b>{email}</b></p>
+                  <CodeBoxes digits={digits} setDigits={setDigits} error={errors.code} shake={shake} />
+                  {errors.code && <p className="field-error" role="alert" style={{ textAlign: "center", marginTop: -8 }}>{errors.code}</p>}
+                  <p className="verify-resend" style={{ textAlign: "center", marginTop: 0 }}>
+                    Didn&apos;t get it?{" "}
+                    <button type="button" disabled={cooldown > 0 || !!busy}
+                      onClick={async () => { setCooldown(60); try { await api("auth/otp/request", { body: { email } }); toast("If an account exists, a new code was sent"); } catch (err) { setFormError((err as Error).message); } }}>
+                      {cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
+                    </button>
+                  </p>
+                </>
+              )}
+              {mode === "login" && loginMethod !== "password" && otpStep === 1 && notice && (
+                <div className="auth-success" role="status"><Check size={16} style={{ flexShrink: 0, marginTop: 1 }} /><span>{notice}</span></div>
+              )}
               {mode === "signup" && (
                 <AuthInput id="auth-name" label="Full name" icon={User} error={errors.name}
                   inputProps={{ value: name, placeholder: "Muhammad Ibsam", autoComplete: "name", autoFocus: true, onChange: (e) => setName(e.target.value) }} />
               )}
-              {!(mode === "forgot" && resetStep === 2) && (
+              {!(mode === "forgot" && resetStep === 2) && !(mode === "login" && loginMethod === "otp" && otpStep === 2) && (
               <AuthInput id="auth-email" label="Email address" icon={Mail} error={errors.email}
                 inputProps={{ type: "email", value: email, placeholder: "you@example.com", autoComplete: "email", autoFocus: mode !== "signup", onChange: (e) => setEmail(e.target.value) }} />
               )}
-              {mode !== "forgot" && (
+              {mode !== "forgot" && !(mode === "login" && loginMethod !== "password") && (
               <PasswordInput id="auth-password" label="Password" value={password} onChange={setPassword}
                 error={errors.password} autoComplete={mode === "signup" ? "new-password" : "current-password"}
                 placeholder={mode === "signup" ? "Minimum 6 characters" : "Your password"} />
@@ -361,7 +456,7 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
                 <PasswordInput id="auth-confirm" label="Confirm password" value={confirm} onChange={setConfirm}
                   error={errors.confirm} autoComplete="new-password" placeholder="Repeat your password" />
               )}
-              {mode === "login" && (
+              {mode === "login" && loginMethod === "password" && (
                 <div className="auth-row-between gs-anim">
                   <label className="auth-remember">
                     <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
@@ -373,8 +468,22 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
                   </button>
                 </div>
               )}
-              <AuthErrorMessage text={formError} />
-              {mode === "forgot" ? (
+              {lockedSeconds > 0 && (
+                <div className="auth-error lockout" role="alert">
+                  <Timer size={16} style={{ flexShrink: 0, marginTop: 1 }} />
+                  <span>Account locked after repeated failed attempts. Try again in <b>{Math.floor(lockedSeconds / 60)}:{String(lockedSeconds % 60).padStart(2, "0")}</b> — or sign in with an email code instead.</span>
+                </div>
+              )}
+              <AuthErrorMessage text={lockedSeconds > 0 ? "" : formError} />
+              {mode === "login" && loginMethod === "otp" ? (
+                <AuthButton busy={busy === "otp" || busy === "otp-login"} onClick={otpStep === 1 ? sendOtp : submitOtp}>
+                  {otpStep === 1 ? "Send sign-in code" : "Sign in with code"}
+                </AuthButton>
+              ) : mode === "login" && loginMethod === "magic" ? (
+                <AuthButton busy={busy === "magic"} onClick={sendMagic}>
+                  Email me a magic link
+                </AuthButton>
+              ) : mode === "forgot" ? (
                 <AuthButton busy={busy === "forgot" || busy === "reset"} onClick={resetStep === 1 ? sendResetCode : submitReset}>
                   {resetStep === 1 ? "Send reset code" : "Set new password"}
                 </AuthButton>
@@ -396,7 +505,14 @@ export function AuthPage({ mode, aiConfigured, onAuth, goWorkspace, goAuth }: {
           </form>
 
           <AuthDivider />
-          <button type="button" className="btn btn-ghost auth-guest gs-anim" onClick={guest} disabled={!!busy}>
+          <button type="button" className="btn btn-ghost auth-guest gs-anim" disabled={!googleConfigured}
+            title={googleConfigured ? "Continue with Google" : "Google sign-in needs GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET in server env"}
+            onClick={() => { if (!googleConfigured) toast("Google sign-in is not configured yet — it needs a Google OAuth client in server env (see Integrations)", "error"); }}>
+            <Chrome size={16} color="var(--teal)" />
+            Continue with Google
+            {!googleConfigured && <span className="chip warn" style={{ marginLeft: 6 }}>Setup required</span>}
+          </button>
+          <button type="button" className="btn btn-ghost auth-guest gs-anim" style={{ marginTop: 10 }} onClick={guest} disabled={!!busy}>
             {busy === "guest" ? <Spinner /> : <Sparkles size={16} color="var(--emerald)" />}
             Continue in Guest Workspace
           </button>

@@ -1,6 +1,6 @@
 "use client";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Search, ExternalLink, Download, Trash2, FileText, Upload, Send, Code2, Play, Save, Plus, Sparkles, PenLine, Lightbulb, Wand2, Clapperboard, ImageIcon, AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
+import { Search, ExternalLink, Download, Trash2, FileText, Upload, Send, Code2, Play, Save, Plus, Sparkles, PenLine, Lightbulb, Wand2, Clapperboard, ImageIcon, AlertTriangle, CheckCircle2, XCircle, Bookmark, BookmarkCheck, Quote } from "lucide-react";
 import { api, download, fmtBytes, fmtDate } from "@/lib/client";
 import { PageHead, Markdown, Spinner, Empty, Modal, useToast } from "./ui";
 
@@ -15,7 +15,37 @@ export function Research() {
   const [stage, setStage] = useState(0);
   const [reports, setReports] = useState<Report[]>([]);
   const [active, setActive] = useState<Report | null>(null);
+  const [bookmarks, setBookmarks] = useState<{ id: string; title: string; url: string; snippet: string; createdAt: string }[]>([]);
   const toast = useToast();
+  const loadBookmarks = useCallback(() => {
+    api<{ items: typeof bookmarks }>("bookmarks").then((r) => setBookmarks(r.items)).catch(() => {});
+  }, []);
+  useEffect(() => { loadBookmarks(); }, [loadBookmarks]);
+  const toggleBookmark = async (src: Source) => {
+    const existing = bookmarks.find((b) => b.url === src.url);
+    try {
+      if (existing) {
+        await api(`bookmarks/${existing.id}`, { method: "DELETE" });
+        toast("Bookmark removed");
+      } else {
+        await api("bookmarks", { body: { title: src.title, url: src.url, snippet: src.snippet, source: active?.query || "" } });
+        toast("Source bookmarked");
+      }
+      loadBookmarks();
+    } catch (e) { toast((e as Error).message, "error"); }
+  };
+  const exportCitations = (format: "md" | "bib") => {
+    if (!active) return;
+    if (format === "md") {
+      download(`nexora-citations-${active.id.slice(0, 8)}.md`,
+        `# Citations — ${active.query}\n\n` + active.sources.map((x, i) => `${i + 1}. ${x.title}. ${x.url} (accessed ${new Date().toLocaleDateString()})`).join("\n") + "\n");
+    } else {
+      download(`nexora-citations-${active.id.slice(0, 8)}.bib`,
+        active.sources.map((x, i) => `@misc{nexora${i + 1},\n  title = {${x.title.replace(/[{}]/g, "")}},\n  howpublished = {\\url{${x.url}}},\n  note = {Accessed ${new Date().toISOString().slice(0, 10)} via NEXORA Deep Research}\n}`).join("\n\n") + "\n",
+        "text/plain");
+    }
+    toast(format === "md" ? "Citations exported (Markdown)" : "Citations exported (BibTeX)");
+  };
   const load = useCallback(async () => {
     try { const r = await api<{ reports: Report[] }>("research"); setReports(r.reports); if (!active && r.reports[0]) setActive(r.reports[0]); } catch { /* empty */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -63,6 +93,23 @@ export function Research() {
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <h3 style={{ fontSize: 13, letterSpacing: ".12em", color: "var(--text-muted)" }}>SAVED REPORTS</h3>
           {reports.length === 0 && <Empty icon={<Search size={34} />} title="No research yet" text="Run your first research above. Reports are saved here with their sources." />}
+          {bookmarks.length > 0 && (
+            <>
+              <h3 style={{ fontSize: 13, letterSpacing: ".12em", color: "var(--text-muted)", marginTop: 16 }}>BOOKMARKED SOURCES ({bookmarks.length})</h3>
+              {bookmarks.slice(0, 10).map((b) => (
+                <div key={b.id} className="file-row">
+                  <BookmarkCheck size={16} color="var(--emerald)" style={{ flexShrink: 0 }} />
+                  <a href={b.url} target="_blank" rel="noreferrer" style={{ flex: 1, minWidth: 0, color: "var(--text-primary)" }}>
+                    <span style={{ display: "block", fontWeight: 600, fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{b.title}</span>
+                    <span style={{ fontSize: 11.5, color: "var(--teal)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "block" }}>{b.url}</span>
+                  </a>
+                  <button className="icon-btn" aria-label="Remove bookmark" onClick={async () => {
+                    await api(`bookmarks/${b.id}`, { method: "DELETE" }); loadBookmarks(); toast("Bookmark removed");
+                  }}><Trash2 size={14} /></button>
+                </div>
+              ))}
+            </>
+          )}
           {reports.map((r) => (
             <button key={r.id} className={`file-row ${active?.id === r.id ? "active" : ""}`} onClick={() => setActive(r)}>
               <Search size={17} color="var(--teal)" style={{ flexShrink: 0 }} />
@@ -81,6 +128,8 @@ export function Research() {
                   <h2 style={{ fontSize: 20, fontWeight: 800 }}>{active.query}</h2>
                   <div style={{ display: "flex", gap: 8 }}>
                     <button className="btn btn-ghost btn-sm" onClick={() => exportMd(active)}><Download size={14} /> Export</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => exportCitations("md")}><Quote size={14} /> Citations .md</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => exportCitations("bib")}><Quote size={14} /> BibTeX</button>
                     <button className="btn btn-danger btn-sm" onClick={async () => { await api(`research/${active.id}`, { method: "DELETE" }); setReports((x) => x.filter((r) => r.id !== active.id)); setActive(null); toast("Report deleted"); }}><Trash2 size={14} /></button>
                   </div>
                 </div>
@@ -108,9 +157,16 @@ export function Research() {
                     <div style={{ fontSize: 12, color: "var(--teal)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", margin: "3px 0" }}>{s.url}</div>
                     <p style={{ fontSize: 13, color: "var(--text-secondary)", lineHeight: 1.55 }}>{s.snippet}</p>
                   </div>
-                  {s.accessible
-                    ? <span className="chip emerald"><CheckCircle2 size={12} /> Read</span>
-                    : <span className="chip warn"><XCircle size={12} /> Inaccessible</span>}
+                  <span style={{ display: "flex", flexDirection: "column", gap: 7, alignItems: "flex-end" }}>
+                    {s.accessible
+                      ? <span className="chip emerald"><CheckCircle2 size={12} /> Read</span>
+                      : <span className="chip warn"><XCircle size={12} /> Inaccessible</span>}
+                    <button className="btn btn-ghost btn-sm" onClick={() => toggleBookmark(s)}
+                      aria-label={bookmarks.some((b) => b.url === s.url) ? "Remove bookmark" : "Bookmark source"}>
+                      {bookmarks.some((b) => b.url === s.url) ? <BookmarkCheck size={14} color="var(--emerald)" /> : <Bookmark size={14} />}
+                      {bookmarks.some((b) => b.url === s.url) ? "Saved" : "Bookmark"}
+                    </button>
+                  </span>
                 </div>
               ))}
             </div>
@@ -404,6 +460,7 @@ const TOOLS = [
   { id: "brainstorm", label: "Brainstorm", icon: Lightbulb, hint: "Ten distinct directions" },
   { id: "prompt", label: "Prompt Improver", icon: Sparkles, hint: "Sharpen any AI prompt" },
   { id: "script", label: "Video Script", icon: Clapperboard, hint: "Hook, scenes, CTA" },
+  { id: "image-prompt", label: "Image Prompt Enhancer", icon: ImageIcon, hint: "Production-ready image prompts" },
   { id: "image", label: "Image Generation", icon: ImageIcon, hint: "Needs an image provider" },
 ];
 
@@ -445,7 +502,7 @@ export function Creative({ aiConfigured, go }: { aiConfigured: boolean; go: (v: 
       {tool === "image" && (
         <div className="mode-banner" style={{ marginBottom: 16 }}>
           <AlertTriangle size={17} color="var(--warning)" />
-          <span><b>Image generation is not configured.</b> It needs an image-provider API key (<code>IMAGE_PROVIDER_API_KEY</code>). NEXORA never shows fake generated images. See <button style={{ color: "var(--emerald)", fontWeight: 700 }} onClick={() => go("integrations")}>Integrations</button>.</span>
+          <span><b>Image generation is not configured.</b> It needs an image-provider API key (<code>IMAGE_PROVIDER_API_KEY</code>). NEXORA never shows fake generated images. Meanwhile the <button style={{ color: "var(--emerald)", fontWeight: 700 }} onClick={() => setTool("image-prompt")}>Image Prompt Enhancer</button> crafts production-ready prompts, or see <button style={{ color: "var(--emerald)", fontWeight: 700 }} onClick={() => go("integrations")}>Integrations</button>.</span>
         </div>
       )}
       <div className="split-wide">

@@ -52,6 +52,10 @@ export function routeModel(intent: Intent, complexity: string, preferred: string
 }
 
 export const hasAIKey = () => !!process.env.OPENROUTER_API_KEY;
+/** Vision-capable free model (Gemma 4 is multimodal) for image attachments. */
+export const VISION_MODEL = "google/gemma-4-31b-it:free";
+/** Stronger reasoning route used by the Deep Think toggle. */
+export const DEEP_THINK_MODEL = "z-ai/glm-5.3:free";
 
 // System instructions live in lib/prompts.ts (central architecture).
 
@@ -65,10 +69,11 @@ export function maxTokensFor(intent: Intent, complexity: string, length?: "short
 }
 
 /** Stream from OpenRouter with fallback chain. Yields text chunks. */
+export type ChatMessageInput = { role: string; content: string | { type: string; text?: string; image_url?: { url: string } }[] };
 export async function* streamOpenRouter(opts: {
-  model: string; messages: { role: string; content: string }[]; temperature: number; signal?: AbortSignal; maxTokens?: number;
+  model: string; messages: ChatMessageInput[]; temperature: number; signal?: AbortSignal; maxTokens?: number; apiKey?: string;
 }): AsyncGenerator<string> {
-  const key = process.env.OPENROUTER_API_KEY;
+  const key = opts.apiKey || process.env.OPENROUTER_API_KEY;
   if (!key) throw new Error("OPENROUTER_API_KEY is not configured");
   const chain = [...new Set([opts.model, "openrouter/free"])]; // short chain: serverless time budget
   let lastErr = "";

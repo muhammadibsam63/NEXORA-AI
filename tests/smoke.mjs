@@ -183,12 +183,12 @@ async function chat(message, extra = {}) {
     body: JSON.stringify({ message, ...extra }),
   });
   const text = await res.text();
-  let meta = null, full = "";
+  let meta = null, full = "", suggestions = [], sources = [];
   for (const line of text.split("\n\n")) {
     if (!line.startsWith("data:")) continue;
-    try { const ev = JSON.parse(line.slice(5)); if (ev.type === "meta") meta = ev; if (ev.type === "chunk") full += ev.text; } catch {}
+    try { const ev = JSON.parse(line.slice(5)); if (ev.type === "meta") meta = ev; if (ev.type === "chunk") full += ev.text; if (ev.type === "done") { suggestions = ev.suggestions || []; sources = ev.sources || []; } } catch {}
   }
-  return { status: res.status, meta, full };
+  return { status: res.status, meta, full, suggestions, sources };
 }
 let c = await chat("calculate 45*12+7");
 check("chat streams + classifies + math", c.status === 200 && !!c.meta?.intent && c.full.includes("547"), c.full.slice(0, 120));
@@ -460,6 +460,316 @@ check("health reports dbMode + emailConfigured", typeof r.data.dbMode === "strin
     r = await req("auth/change-password", { body: { currentPassword: "finalpass6", newPassword: "x".repeat(7) } });
     check("change-password works for account session", r.status === 200);
   }
+  cookie = savedCookie;
+}
+
+
+// ================= Round 6 PRO MAX =================
+{
+  const dbFile = process.env.TEST_DB_FILE || ".data/db.json";
+  const readDb = () => JSON.parse(fs.readFileSync(dbFile, "utf8"));
+  const bruteCode = (email, purpose) => {
+    const db = readDb();
+    const user = db.users.find((u) => u.email === email);
+    if (!user) return null;
+    const ch = db.verifications.filter((v) => v.userId === user.id && v.purpose === purpose && !v.consumedAt)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    if (!ch) return null;
+    for (let i = 0; i < 1_000_000; i++) {
+      const cand = String(i).padStart(6, "0");
+      if (crypto.createHash("sha256").update(`${user.id}:${cand}`).digest("hex") === ch.codeHash) return cand;
+    }
+    return null;
+  };
+  const savedCookie = cookie; cookie = "";
+  const r6Email = `nexora.r6.${Date.now()}@gmail.com`;
+  r = await req("auth/register", { body: { name: "Round Six", email: r6Email, password: "secret6" } });
+  check("r6 account created", r.status === 200, JSON.stringify(r.data));
+  const r6Cookie = cookie;
+
+  // --- chat organization: pin/archive/folder/tags/bulk ---
+  c = await chat("Organization needle alpha");
+  const orgConv = c.meta?.conversationId;
+  c = await chat("Organization needle beta");
+  const orgConv2 = c.meta?.conversationId;
+  r = await req(`conversations/${orgConv}`, { method: "PATCH", body: { pinned: true, folder: "Work", tags: ["alpha", "important"] } });
+  check("pin + folder + tags saved", r.data.conversation?.pinned === true && r.data.conversation?.folder === "Work" && r.data.conversation?.tags?.includes("important"), JSON.stringify(r.data.conversation));
+  check("share hash never exposed", !JSON.stringify(r.data).includes("shareTokenHash"));
+  r = await req("conversations?folder=Work");
+  check("folder filter + folders list", r.data.conversations?.some((x) => x.id === orgConv) && r.data.folders?.includes("Work"));
+  r = await req("conversations?q=important");
+  check("tag search finds chat", r.data.conversations?.some((x) => x.id === orgConv));
+  r = await req(`conversations/${orgConv2}`, { method: "PATCH", body: { archived: true } });
+  check("archive chat", r.data.conversation?.archived === true);
+  r = await req("conversations");
+  check("archived hidden from main list", !r.data.conversations?.some((x) => x.id === orgConv2) && r.data.archivedCount >= 1);
+  r = await req("conversations?archived=1");
+  check("archived list shows archived", r.data.conversations?.some((x) => x.id === orgConv2));
+  r = await req("conversations/bulk", { body: { ids: [orgConv2], action: "unarchive" } });
+  check("bulk unarchive", r.status === 200 && r.data.affected === 1);
+  r = await req("conversations/bulk", { body: { ids: [orgConv, orgConv2], action: "folder", folder: "Bulk" } });
+  check("bulk move to folder", r.data.affected === 2);
+  r = await req("conversations?folder=Bulk");
+  check("bulk folder applied", r.data.conversations?.length >= 2);
+  r = await req("conversations/bulk", { body: { ids: ["nonexistent"], action: "delete" } });
+  check("bulk ignores foreign/missing ids", r.status === 200 && r.data.affected === 0);
+
+  // --- feedback toggle persisted ---
+  r = await req(`conversations/${orgConv}`);
+  const asstId = r.data.conversation.messages.find((m) => m.role === "assistant")?.id;
+  const userMsgId = r.data.conversation.messages.find((m) => m.role === "user")?.id;
+  r = await req(`conversations/${orgConv}/feedback`, { body: { messageId: asstId, value: "up" } });
+  check("feedback up saved", r.data.feedback === "up");
+  r = await req(`conversations/${orgConv}`);
+  check("feedback persisted on message", r.data.conversation.messages.find((m) => m.id === asstId)?.feedback === "up");
+  r = await req(`conversations/${orgConv}/feedback`, { body: { messageId: asstId, value: null } });
+  check("feedback toggle off", r.data.feedback === null);
+
+  // --- edit & resend truncates; regenerate does not duplicate user ---
+  c = await chat("calculate 2+2", { conversationId: orgConv });
+  r = await req(`conversations/${orgConv}`);
+  const beforeEdit = r.data.conversation.messages.length;
+  c = await chat("calculate 3+3", { conversationId: orgConv, editMessageId: userMsgId });
+  check("edit & resend answers edited message", c.full.includes("6"), c.full.slice(0, 80));
+  r = await req(`conversations/${orgConv}`);
+  check("edit truncates everything after edited message", r.data.conversation.messages.length === 2 && r.data.conversation.messages[0].content === "calculate 3+3",
+    `before=${beforeEdit} after=${r.data.conversation.messages.length}`);
+  c = await chat("calculate 3+3", { conversationId: orgConv, regenerate: true });
+  r = await req(`conversations/${orgConv}`);
+  check("regenerate replaces reply, no duplicate user", r.data.conversation.messages.length === 2 &&
+    r.data.conversation.messages.filter((m) => m.role === "user").length === 1);
+
+  // --- share link public read-only + revoke ---
+  r = await req(`conversations/${orgConv}/share`, { body: {} });
+  check("share link created with token", r.status === 200 && !!r.data.token && r.data.path.startsWith("/share?token="));
+  const shareToken = r.data.token;
+  const ownerCookie = cookie; cookie = "";
+  r = await req(`share/${shareToken}`);
+  check("public share read without auth", r.status === 200 && r.data.conversation?.messages?.length === 2 && !JSON.stringify(r.data).includes(r6Email));
+  r = await req(`share/${"x".repeat(32)}`);
+  check("bogus share token 404", r.status === 404);
+  cookie = ownerCookie;
+  r = await req(`conversations/${orgConv}/share`, { method: "DELETE" });
+  check("share revoked", r.data.shared === false);
+  cookie = "";
+  r = await req(`share/${shareToken}`);
+  check("revoked share link dead", r.status === 404);
+  cookie = ownerCookie;
+
+  // --- temporary chat + history off not persisted ---
+  r = await req("conversations");
+  const countBefore = r.data.conversations.length;
+  c = await chat("calculate 9*9", { temporary: true, history: [] });
+  check("temporary chat answers, no conversation id", c.full.includes("81") && c.meta?.temporary === true && !c.meta?.conversationId, JSON.stringify(c.meta));
+  r = await req("conversations");
+  check("temporary chat not persisted", r.data.conversations.length === countBefore);
+  r = await req("settings", { method: "PATCH", body: { historyEnabled: false } });
+  check("history toggle saved", r.data.settings?.historyEnabled === false);
+  c = await chat("calculate 8*8");
+  r = await req("conversations");
+  check("history off = not persisted", r.data.conversations.length === countBefore);
+  await req("settings", { method: "PATCH", body: { historyEnabled: true } });
+
+  // --- model picker / creativity / length / deep think / vision honest ---
+  c = await chat("calculate 5*5", { model: "z-ai/glm-5.3:free", temperature: 1.4, responseLength: "short" });
+  check("model picker honored server-side", c.meta?.model === "z-ai/glm-5.3:free" && c.meta?.temperature === 1.4 && c.meta?.responseLength === "short", JSON.stringify(c.meta));
+  c = await chat("calculate 5*5", { model: "fake/model-xyz" });
+  check("unknown model falls back to routing", c.meta?.model !== "fake/model-xyz", JSON.stringify(c.meta));
+  c = await chat("Explain recursion", { deepThink: true });
+  check("deep think uses reasoning model", c.meta?.deepThink === true && c.meta?.model === "z-ai/glm-5.3:free", JSON.stringify(c.meta));
+  check("follow-up suggestions returned", Array.isArray(c.suggestions) && c.suggestions.length >= 2, JSON.stringify(c.suggestions));
+  const tinyPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+  c = await chat("What is in this image?", { images: [{ name: "dot.png", dataUrl: tinyPng }] });
+  check("vision routes to vision model, honest without key", c.meta?.vision === true && c.meta?.model === "google/gemma-4-31b-it:free" &&
+    (/not pretend|needs a configured|vision/i.test(c.full) || c.meta?.mode === "ai"), c.full.slice(0, 140));
+  c = await chat("What is the capital of Pakistan?", { webSearch: true });
+  check("web search toggle grounds answer", c.meta?.webSearch === true && (/Sources/.test(c.full) || /no usable results/.test(c.full)), c.full.slice(0, 160));
+
+  // --- mentions ---
+  r = await req("projects", { body: { name: "Mention Project", description: "Karachi study app", status: "Active" } });
+  const mentionProjectId = r.data.item?.id;
+  c = await chat("calculate 1+1", { mentions: { projectIds: [mentionProjectId] } });
+  check("@mention project context injected", /Mention Project/.test(c.full) || c.meta?.mode === "ai", c.full.slice(0, 160));
+
+  // --- memory off honored ---
+  await req("memories", { body: { text: "r6 preference needle" } });
+  await req("settings", { method: "PATCH", body: { memoryEnabled: false } });
+  c = await chat("remember that I like mangoes r6");
+  check("remember blocked when memory off", /Memory is turned off/.test(c.full), c.full.slice(0, 120));
+  c = await chat("what do you remember?");
+  check("memory recall empty when off", !c.full.includes("r6 preference needle"), c.full.slice(0, 160));
+  await req("settings", { method: "PATCH", body: { memoryEnabled: true } });
+  c = await chat("what do you remember?");
+  check("memory recall back when on", c.full.includes("r6 preference needle"), c.full.slice(0, 160));
+
+  // --- prompt library / bookmarks / library folders / tasks ---
+  r = await req("prompts", { body: { title: "My R6 prompt", prompt: "Explain {topic} simply", category: "Custom" } });
+  check("prompt template saved", r.status === 200 && !!r.data.item?.id);
+  const promptId = r.data.item?.id;
+  r = await req("prompts");
+  check("prompt library lists own", r.data.items?.some((x) => x.id === promptId));
+  r = await req(`prompts/${promptId}`, { method: "PATCH", body: { title: "My R6 prompt v2" } });
+  check("prompt edit", r.data.item?.title === "My R6 prompt v2");
+  r = await req("bookmarks", { body: { title: "Example", url: "https://example.com/r6", snippet: "snip" } });
+  check("bookmark saved", r.status === 200 && !!r.data.item?.id);
+  const bookmarkId = r.data.item?.id;
+  r = await req("bookmarks", { body: { title: "Dup", url: "https://example.com/r6" } });
+  check("bookmark duplicate detected", r.data.duplicate === true);
+  r = await req("bookmarks", { body: { title: "Bad", url: "not-a-url" } });
+  check("bookmark invalid URL rejected", r.status === 400);
+  r = await req("library", { body: { kind: "note", title: "R6 note", content: "# hi", folder: "Research" } });
+  const libId = r.data.item?.id;
+  r = await req("library");
+  check("library folder listed", r.data.folders?.includes("Research"));
+  r = await req(`library/${libId}`, { method: "PATCH", body: { title: "R6 note renamed", folder: "Personal" } });
+  check("library rename + move folder", r.data.item?.title === "R6 note renamed" && r.data.item?.folder === "Personal");
+  const dueAt = new Date(Date.now() + 3600_000).toISOString();
+  r = await req("tasks", { body: { title: "R6 due task", dueAt, priority: "high", reminderAt: dueAt } });
+  check("todo task with due date created", r.status === 200 && r.data.task?.dueAt === dueAt && r.data.task?.priority === "high");
+  const todoId = r.data.task?.id;
+  r = await req(`tasks/${todoId}`, { method: "PATCH", body: { status: "completed" } });
+  check("todo complete", r.data.task?.status === "completed");
+  r = await req(`tasks/${todoId}`, { method: "DELETE" });
+  check("todo delete", r.status === 200);
+  r = await req(`bookmarks/${bookmarkId}`, { method: "DELETE" });
+  check("bookmark delete", r.status === 200);
+  r = await req(`prompts/${promptId}`, { method: "DELETE" });
+  check("prompt delete", r.status === 200);
+
+  // --- settings appearance + profile + usage ---
+  r = await req("settings", { method: "PATCH", body: { theme: "light", accent: "violet", fontSize: "large" } });
+  check("theme/accent/font persist", r.data.settings?.theme === "light" && r.data.settings?.accent === "violet" && r.data.settings?.fontSize === "large");
+  r = await req("settings", { method: "PATCH", body: { theme: "neon", accent: "plaid" } });
+  check("invalid appearance normalized", r.data.settings?.theme === "dark" && r.data.settings?.accent === "emerald");
+  r = await req("account/profile", { method: "PATCH", body: { bio: "Builder from Karachi", avatar: tinyPng } });
+  check("bio + avatar saved", r.data.user?.bio === "Builder from Karachi" && r.data.user?.avatar === tinyPng);
+  r = await req("account/profile", { method: "PATCH", body: { avatar: "data:image/png;base64," + "A".repeat(300000) } });
+  check("oversize avatar rejected", r.status === 400);
+  r = await req("account/profile", { method: "PATCH", body: { avatar: "https://evil.example/x.png" } });
+  check("non-data avatar rejected", r.status === 400);
+  r = await req("account/usage");
+  check("usage stats are real counts", r.data.usage?.conversations >= 2 && r.data.usage?.messages >= 4 && "feedbackUp" in r.data.usage, JSON.stringify(r.data.usage));
+
+  // --- user API key encrypted + masked ---
+  const fakeKey = "r6-fake-test-key-0123456789";
+  r = await req("settings/api-key", { body: { key: fakeKey } });
+  check("user api key saved masked", r.status === 200 && r.data.settings?.hasApiKey === true && !JSON.stringify(r.data).includes(fakeKey));
+  r = await req("settings");
+  check("settings never return key", !JSON.stringify(r.data).includes(fakeKey) && r.data.settings?.apiKeyMasked?.includes("••••"));
+  check("key encrypted at rest in store", !fs.readFileSync(dbFile, "utf8").includes(fakeKey));
+  r = await req("settings/api-key", { method: "DELETE" });
+  check("user api key removed", r.data.settings?.hasApiKey === false);
+
+  // --- creative image prompt enhancer ---
+  r = await req("creative", { body: { tool: "image-prompt", prompt: "a futuristic Karachi skyline at dusk" } });
+  check("image prompt enhancer works", r.status === 200 && /prompt/i.test(r.data.result) && r.data.result.length > 80, (r.data.result || "").slice(0, 120));
+
+  // --- export / import round-trip ---
+  r = await req("account/export");
+  check("export contains chats, no secrets", r.data.conversations?.length >= 2 && !JSON.stringify(r.data).includes("passHash") && !JSON.stringify(r.data).includes("shareTokenHash"));
+  const exported = r.data;
+  cookie = "";
+  r = await req("auth/guest", { body: {} });
+  r = await req("account/import", { body: exported });
+  check("import round-trip into another workspace", r.status === 200 && r.data.imported >= 2 && r.data.messages >= 4, JSON.stringify(r.data));
+  r = await req("conversations");
+  check("imported chats listed for importer", r.data.conversations?.length >= 2);
+  r = await req("account/import", { body: { nope: true } });
+  check("import rejects bad format", r.status === 400);
+  cookie = r6Cookie;
+
+  // --- sessions list + revoke single + revoke others ---
+  cookie = "";
+  r = await req("auth/login", { body: { email: r6Email, password: "secret6" } });
+  const session2 = cookie;
+  cookie = r6Cookie;
+  r = await req("sessions");
+  check("sessions list with current flag + device label", r.data.sessions?.length >= 2 && r.data.sessions.some((x) => x.current) && r.data.sessions.every((x) => !("tokenHash" in x)), JSON.stringify(r.data.sessions).slice(0, 200));
+  const otherSession = r.data.sessions.find((x) => !x.current);
+  r = await req(`sessions/${otherSession.id}`, { method: "DELETE" });
+  check("revoke single session", r.status === 200 && r.data.wasCurrent === false);
+  cookie = session2;
+  r = await req("auth/me");
+  check("revoked session is dead", r.data.user === null);
+  cookie = r6Cookie;
+  r = await req("auth/me");
+  check("current session survives revoke", r.data.user?.email === r6Email);
+  r = await req("account/login-activity");
+  check("login activity recorded", r.data.events?.some((e) => e.kind === "success"), JSON.stringify(r.data.events).slice(0, 160));
+
+  // --- email OTP login (enumeration-safe, single-use) ---
+  cookie = "";
+  const o1 = await req("auth/otp/request", { body: { email: r6Email } });
+  const o2 = await req("auth/otp/request", { body: { email: `nexora.nobody.${Date.now()}@gmail.com` } });
+  check("otp request enumeration-safe", o1.data.message === o2.data.message && o1.data.sent === o2.data.sent);
+  const otpCode = bruteCode(r6Email, "login-otp");
+  check("otp challenge stored hashed", !!otpCode);
+  r = await req("auth/otp/login", { body: { email: r6Email, code: "000000" === otpCode ? "111111" : "000000" } });
+  check("otp wrong code rejected", r.status === 400);
+  r = await req("auth/otp/login", { body: { email: r6Email, code: otpCode } });
+  check("otp login works", r.status === 200 && r.data.user?.email === r6Email, JSON.stringify(r.data));
+  const otpCookie = cookie; cookie = "";
+  r = await req("auth/otp/login", { body: { email: r6Email, code: otpCode } });
+  check("otp code single-use", r.status === 400);
+
+  // --- magic link (enumeration-safe; token single-use enforced by challenge core) ---
+  const m1 = await req("auth/magic/request", { body: { email: r6Email } });
+  const m2 = await req("auth/magic/request", { body: { email: `nexora.nobody.${Date.now()}@gmail.com` } });
+  check("magic request enumeration-safe", m1.data.message === m2.data.message && m1.data.sent === m2.data.sent);
+  r = await req("auth/magic/login", { body: { token: "bogus-magic-token-value" } });
+  check("magic bogus token rejected", r.status === 400);
+  check("magic challenge purpose-separated in store", readDb().verifications.some((v) => v.purpose === "magic-link" && /^[0-9a-f]{64}$/.test(v.tokenHash)));
+  cookie = otpCookie;
+
+  // --- email change with verification ---
+  const newEmail = `nexora.r6new.${Date.now()}@gmail.com`;
+  r = await req("account/email-change", { body: { newEmail, password: "wrong-password" } });
+  check("email change needs password", r.status === 400);
+  r = await req("account/email-change", { body: { newEmail, password: "secret6" } });
+  check("email change code issued (honest email state)", r.status === 200 && "emailConfigured" in r.data, JSON.stringify(r.data));
+  const changeCode = bruteCode(r6Email, "email-change");
+  check("email-change challenge hashed", !!changeCode);
+  r = await req("account/email-change/verify", { body: { code: changeCode } });
+  check("email changed + verified", r.status === 200 && r.data.user?.email === newEmail && r.data.user?.emailVerified === true, JSON.stringify(r.data));
+  cookie = "";
+  r = await req("auth/login", { body: { email: r6Email, password: "secret6" } });
+  check("old email no longer logs in", r.status === 400);
+  r = await req("auth/login", { body: { email: newEmail, password: "secret6" } });
+  check("new email logs in", r.status === 200);
+  cookie = r6Cookie;
+
+  // --- lockout after repeated failures ---
+  cookie = "";
+  const lockEmail = `nexora.lock.${Date.now()}@gmail.com`;
+  r = await req("auth/register", { body: { name: "Lock Tester", email: lockEmail, password: "secret6" } });
+  cookie = "";
+  let lockStatus = 0; let lockedSeconds = 0;
+  for (let i = 0; i < 5; i++) {
+    r = await req("auth/login", { body: { email: lockEmail, password: "wrong-password" } });
+    lockStatus = r.status; lockedSeconds = r.data.lockedSeconds || 0;
+  }
+  check("lockout after 5 failed logins (423 + countdown)", lockStatus === 423 && lockedSeconds > 0, `status=${lockStatus} secs=${lockedSeconds}`);
+  r = await req("auth/login", { body: { email: lockEmail, password: "secret6" } });
+  check("correct password blocked while locked", r.status === 423 && r.data.lockedSeconds > 0);
+  r = await req("auth/otp/request", { body: { email: lockEmail } });
+  check("otp route still available while locked", r.status === 200);
+
+  // --- account delete wipes data ---
+  cookie = "";
+  const delEmail = `nexora.del.${Date.now()}@gmail.com`;
+  r = await req("auth/register", { body: { name: "Delete Tester", email: delEmail, password: "secret6" } });
+  c = await chat("calculate 7*7");
+  r = await req("account/delete", { body: { password: "wrong-password" } });
+  check("account delete needs password", r.status === 400);
+  r = await req("account/delete", { body: { password: "secret6" } });
+  check("account deleted", r.status === 200 && r.data.ok === true);
+  r = await req("auth/me");
+  check("deleted account session dead", r.data.user === null);
+  cookie = "";
+  r = await req("auth/login", { body: { email: delEmail, password: "secret6" } });
+  check("deleted account cannot log in", r.status === 400);
+  check("deleted user data wiped from store", !readDb().users.some((u) => u.email === delEmail));
+
   cookie = savedCookie;
 }
 

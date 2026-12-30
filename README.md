@@ -149,3 +149,36 @@ npm run screenshots       # 16 screenshots: 8 modules × 1440px/390px
 - **AI answers** require the OpenRouter key; until then Basic mode does real
   local work (classification, memory, math, document/research extraction,
   coding templates) and says so plainly.
+
+## Round 6 PRO MAX
+
+- **Chat:** stop/regenerate/edit-&-resend (server truncation), copy/like/dislike
+  (persisted, toggleable), public read-only share links (hashed token, revocable,
+  `/share?token=…`), Markdown export + print-to-PDF, real free-model picker with
+  capability labels, creativity + response-length controls, image attachments to
+  the vision model (honest state without a key), voice input (Web Speech API),
+  read-aloud, follow-up chips, prompt library (built-in + your own), temporary
+  chat, pin/archive/folders/tags, bulk select actions, export-all JSON + import.
+- **Composer:** slash commands (`/research /code /browser /doc /image /temp
+  /clear`), `@` project/memory mentions, Web-search grounding with citations,
+  Deep Think (reasoning model), Canvas artifacts panel (editable, copy/download,
+  resizable, full-screen overlay on mobile).
+- **UI:** light theme + accent picker (emerald/teal/violet/amber/rose), density
+  + font size, skeletons, toasts, `?` shortcuts dialog, command-palette actions,
+  onboarding tour (skippable/replayable), PWA install prompt.
+- **Auth:** premium login with Password / Email-code (OTP) / Magic-link methods,
+  caps-lock warning, real 15-minute lockout with countdown after 5 failures,
+  sessions/devices list with per-session revoke, login activity log, avatar
+  upload + bio, verified email change, account deletion, data export. Google
+  sign-in stays in an honest "setup required" state until `GOOGLE_CLIENT_ID` +
+  `GOOGLE_CLIENT_SECRET` exist in server env.
+- **Settings:** profile/appearance/language/model defaults/memory (on/off
+  honored in chat)/data controls/notifications/integrations (live status)/
+  personal OpenRouter key (AES-256-GCM encrypted, masked, never returned)/
+  real usage counts.
+- **Tools:** image-prompt enhancer (image generation still needs a provider),
+  Library file manager (folders/search/preview/rename/download/upload), tasks
+  with due dates + reminders, research bookmarks + citations export (MD/BibTeX).
+
+Tests: `npm test` (263 checks against a running server) and
+`node scripts/verify-r6.mjs` (81 UI checks at 1440/390/360).

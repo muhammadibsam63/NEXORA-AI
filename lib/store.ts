@@ -23,21 +23,24 @@ import crypto from "node:crypto";
 export const uid = () => crypto.randomUUID();
 export const now = () => new Date().toISOString();
 
-export interface User { id: string; name: string; email: string; passHash: string; salt: string; guest?: boolean; emailVerified?: boolean; emailVerifiedAt?: string; createdAt: string; }
-export interface Session { id: string; userId: string; tokenHash: string; createdAt: string; expiresAt: string; label: string; }
+export interface User { id: string; name: string; email: string; passHash: string; salt: string; guest?: boolean; emailVerified?: boolean; emailVerifiedAt?: string; createdAt: string; bio?: string; avatar?: string; failedLogins?: number; lockedUntil?: string; lastLoginAt?: string; }
+export interface Session { id: string; userId: string; tokenHash: string; createdAt: string; expiresAt: string; label: string; userAgent?: string; ip?: string; lastSeenAt?: string; }
 export interface Message { id: string; role: "user" | "assistant" | "system"; content: string; createdAt: string; meta?: Record<string, unknown>; feedback?: "up" | "down"; }
-export interface Conversation { id: string; userId: string; title: string; messages: Message[]; model: string; agent: string; language?: string; createdAt: string; updatedAt: string; }
+export interface Conversation { id: string; userId: string; title: string; messages: Message[]; model: string; agent: string; language?: string; createdAt: string; updatedAt: string; pinned?: boolean; archived?: boolean; folder?: string; tags?: string[]; shareTokenHash?: string; shareCreatedAt?: string; }
 export interface TaskStep { id: string; title: string; status: "pending" | "running" | "done" | "failed" | "awaiting-approval"; detail?: string; at: string; }
-export interface AgentTask { id: string; userId: string; kind: string; title: string; status: string; steps: TaskStep[]; result?: string; createdAt: string; updatedAt: string; }
+export interface AgentTask { id: string; userId: string; kind: string; title: string; status: string; steps: TaskStep[]; result?: string; createdAt: string; updatedAt: string; dueAt?: string; reminderAt?: string; priority?: string; notes?: string; }
 export interface Project { id: string; userId: string; name: string; description: string; status: string; color: string; createdAt: string; updatedAt: string; }
-export interface LibraryItem { id: string; userId: string; kind: string; title: string; content: string; createdAt: string; }
+export interface LibraryItem { id: string; userId: string; kind: string; title: string; content: string; createdAt: string; folder?: string; updatedAt?: string; mime?: string; }
 export interface Memory { id: string; userId: string; text: string; kind: string; createdAt: string; updatedAt: string; }
 export interface ResearchReport { id: string; userId: string; query: string; depth: string; sources: { title: string; url: string; snippet: string; accessible: boolean; excerpt?: string }[]; findings: string[]; comparison: string; limitations: string; conclusion: string; synthesis: string; createdAt: string; }
 export interface DocRecord { id: string; userId: string; name: string; mime: string; size: number; kind: string; text: string; summary: string; table?: string[][]; meta: Record<string, unknown>; createdAt: string; }
 export interface Activity { id: string; userId: string; text: string; kind: string; at: string; }
-export interface Settings { userId: string; density: string; motion: string; accent: string; defaultModel: string; customModel: string; temperature: number; searchEngine: string; browserHeadless: boolean; memoryEnabled: boolean; displayName: string; language: string; }
+export interface Settings { userId: string; density: string; motion: string; accent: string; defaultModel: string; customModel: string; temperature: number; searchEngine: string; browserHeadless: boolean; memoryEnabled: boolean; displayName: string; language: string; theme: string; fontSize: string; responseLength: string; historyEnabled: boolean; notifyTaskReminders: boolean; notifyProduct: boolean; onboardingDone: boolean; apiKeyEnc?: string; }
+export interface PromptTemplate { id: string; userId: string; title: string; prompt: string; category: string; createdAt: string; updatedAt: string; }
+export interface Bookmark { id: string; userId: string; title: string; url: string; snippet: string; source: string; createdAt: string; }
+export interface LoginEvent { id: string; userId: string; email: string; kind: string; detail: string; ip?: string; userAgent?: string; at: string; }
 /** Email verification challenge. Only hashes are stored — never the code. */
-export interface Verification { id: string; userId: string; email: string; purpose?: "verify" | "password-reset"; codeHash: string; tokenHash: string; expiresAt: string; attempts: number; lastSentAt: string; createdAt: string; consumedAt?: string; }
+export interface Verification { id: string; userId: string; email: string; purpose?: "verify" | "password-reset" | "login-otp" | "magic-link" | "email-change"; codeHash: string; tokenHash: string; expiresAt: string; attempts: number; lastSentAt: string; createdAt: string; consumedAt?: string; }
 /** Email send log. NEVER contains the verification code or link token. */
 export interface EmailLog { id: string; userId: string; to: string; kind: string; status: "sent" | "not-configured" | "failed"; detail: string; at: string; }
 
@@ -46,13 +49,14 @@ export interface DB {
   projects: Project[]; library: LibraryItem[]; memories: Memory[]; research: ResearchReport[];
   documents: DocRecord[]; activity: Activity[]; settings: Settings[];
   verifications: Verification[]; emailLogs: EmailLog[];
+  prompts: PromptTemplate[]; bookmarks: Bookmark[]; loginEvents: LoginEvent[];
 }
 
-const COLLECTIONS = ["users", "sessions", "conversations", "tasks", "projects", "library", "memories", "research", "documents", "activity", "settings", "verifications", "emailLogs"] as const;
+const COLLECTIONS = ["users", "sessions", "conversations", "tasks", "projects", "library", "memories", "research", "documents", "activity", "settings", "verifications", "emailLogs", "prompts", "bookmarks", "loginEvents"] as const;
 type CollectionName = (typeof COLLECTIONS)[number];
 const keyOf = (name: CollectionName, doc: Record<string, unknown>) => String(name === "settings" ? doc.userId : doc.id);
 
-const empty = (): DB => ({ users: [], sessions: [], conversations: [], tasks: [], projects: [], library: [], memories: [], research: [], documents: [], activity: [], settings: [], verifications: [], emailLogs: [] });
+const empty = (): DB => ({ users: [], sessions: [], conversations: [], tasks: [], projects: [], library: [], memories: [], research: [], documents: [], activity: [], settings: [], verifications: [], emailLogs: [], prompts: [], bookmarks: [], loginEvents: [] });
 
 export function dataDir(): string {
   if (process.env.NEXORA_DATA_DIR) return process.env.NEXORA_DATA_DIR;
@@ -84,6 +88,7 @@ export function loadDB(): DB {
   try {
     const raw = fs.readFileSync(dbFile(), "utf8");
     cache = { ...empty(), ...JSON.parse(raw) };
+    for (const k of COLLECTIONS) if (!Array.isArray((cache as any)[k])) (cache as any)[k] = [];
   } catch { cache = empty(); }
   return cache!;
 }
@@ -182,12 +187,13 @@ export function logActivity(userId: string, kind: string, text: string) {
 }
 
 export function defaultSettings(userId: string, displayName = ""): Settings {
-  return { userId, density: "comfortable", motion: "full", accent: "emerald", defaultModel: "openrouter/free", customModel: "", temperature: 0.7, searchEngine: "bing", browserHeadless: true, memoryEnabled: true, displayName, language: "" };
+  return { userId, density: "comfortable", motion: "full", accent: "emerald", defaultModel: "openrouter/free", customModel: "", temperature: 0.7, searchEngine: "bing", browserHeadless: true, memoryEnabled: true, displayName, language: "", theme: "dark", fontSize: "medium", responseLength: "balanced", historyEnabled: true, notifyTaskReminders: true, notifyProduct: false, onboardingDone: false };
 }
 
 export function getSettings(userId: string): Settings {
   const db = loadDB();
   let s = db.settings.find((x) => x.userId === userId);
   if (!s) { s = defaultSettings(userId); db.settings.push(s); void saveDB(); }
+  else { const merged = { ...defaultSettings(userId), ...s }; Object.assign(s, merged); }
   return s;
 }

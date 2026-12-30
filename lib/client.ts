@@ -2,7 +2,7 @@
 
 export type View = "home" | "chat" | "browser" | "research" | "coding" | "creative" | "documents" | "projects" | "library" | "tasks" | "integrations" | "activity" | "settings" | "memory";
 
-export interface UserInfo { id: string; name: string; email: string; guest: boolean; emailVerified?: boolean; createdAt: string; }
+export interface UserInfo { id: string; name: string; email: string; guest: boolean; emailVerified?: boolean; createdAt: string; bio?: string; avatar?: string; }
 
 export async function api<T = Record<string, unknown>>(path: string, opts: { method?: string; body?: unknown; form?: FormData } = {}): Promise<T> {
   const res = await fetch(`/api/${path}`, {
@@ -11,7 +11,11 @@ export async function api<T = Record<string, unknown>>(path: string, opts: { met
     body: opts.form || (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const e = new Error((data as { error?: string }).error || `Request failed (${res.status})`) as Error & { status?: number; data?: Record<string, unknown> };
+    e.status = res.status; e.data = data as Record<string, unknown>;
+    throw e;
+  }
   return data as T;
 }
 
