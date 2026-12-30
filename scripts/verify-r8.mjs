@@ -22,7 +22,7 @@ await page.goto(BASE + "/", { waitUntil: "networkidle" }).catch(() => {});
 await page.waitForTimeout(1600);
 check("home loads, hero visible", await page.locator(".hero-title").isVisible().catch(() => false));
 check("quick cards visible", (await page.locator(".quick-card").count()) === 6);
-check("cursor ring mounted (desktop)", (await page.locator(".cursor-ring").count()) === 1);
+check("no custom cursor ring (native only)", (await page.locator(".cursor-ring").count()) === 0);
 check("no h-overflow home", await noOverflow(page));
 await page.mouse.move(720, 300); await page.waitForTimeout(250);
 await page.screenshot({ path: `${OUT}/home-r8-1440.png` });
@@ -137,7 +137,7 @@ for (const w of [1366, 1024, 768, 390, 360]) {
   await p.goto(BASE + "/", { waitUntil: "networkidle" }).catch(() => {});
   await p.waitForTimeout(900);
   check("reduced-motion: content visible immediately", await p.locator(".hero-title").isVisible().catch(() => false));
-  check("reduced-motion: cursor ring hidden", await p.evaluate(() => {
+  check("reduced-motion: no cursor ring", await p.evaluate(() => {
     const r = document.querySelector(".cursor-ring");
     return !r || getComputedStyle(r).display === "none";
   }));

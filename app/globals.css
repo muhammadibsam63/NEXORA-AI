@@ -854,19 +854,9 @@ button.status-pill:hover{transform:translateY(-1px);border-color:var(--border-st
 .auth-feat .ic{transition:transform var(--dur-comp) var(--ease-expo)}
 .auth-feat:hover .ic{transform:translateY(-3px) scale(1.06)}
 
-/* ---- cursor ring (native cursor retained) ---- */
-.cursor-ring{position:fixed;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;
-  border:1.5px solid rgba(32,214,160,.55);pointer-events:none;z-index:999;opacity:0;
-  transition:width .25s var(--ease-out),height .25s var(--ease-out),margin .25s var(--ease-out),border-color .25s,background .25s}
-.cursor-ring.is-hover{width:46px;height:46px;margin:-23px 0 0 -23px;border-color:rgba(49,175,192,.8);background:rgba(32,214,160,.06)}
-.cursor-ring.is-down{width:26px;height:26px;margin:-13px 0 0 -13px}
-.cursor-ring.is-text{opacity:0!important}
-@media (pointer:coarse){.cursor-ring{display:none}}
-
 /* ---- reduced motion: fades only, no movement ---- */
 @media (prefers-reduced-motion:reduce){
   .ambient,.emblem-anim,.dot.on,.step.running .ball,.typing span,.progress-fill::after{animation:none!important}
-  .cursor-ring{display:none!important}
   .msg,.modal,.palette,.dropdown,.toast,.auth-card,.canvas-panel,.approval,.install-banner{animation:scrim-in .15s ease both!important}
   .btn:hover,.quick-card:hover,.source-card:hover,.file-row:hover,.nav-item:hover svg,.recent-item:hover,
   .tool-btn:hover,.icon-btn:hover,.composer:focus-within,.code-box:focus{transform:none!important}
@@ -874,7 +864,6 @@ button.status-pill:hover{transform:translateY(-1px);border-color:var(--border-st
 body[data-motion="reduced"] .ambient,body[data-motion="reduced"] .emblem-anim,
 body[data-motion="reduced"] .dot.on,body[data-motion="reduced"] .step.running .ball,
 body[data-motion="reduced"] .typing span,body[data-motion="reduced"] .progress-fill::after{animation:none!important}
-body[data-motion="reduced"] .cursor-ring{display:none!important}
 body[data-motion="reduced"] .msg,body[data-motion="reduced"] .modal,body[data-motion="reduced"] .palette,
 body[data-motion="reduced"] .dropdown,body[data-motion="reduced"] .toast,body[data-motion="reduced"] .auth-card{animation:scrim-in .15s ease both!important}
 .source-card,.file-row,.usage-card,.prompt-row{position:relative;overflow:hidden}

@@ -1,6 +1,6 @@
 "use client";
 /* NEXORA motion system — central tokens, presets, magnetic + spotlight
-   delegation, cursor ring, cinematic entrance. Transform/opacity only. */
+   delegation, cinematic entrance. Transform/opacity only. */
 import React, { useEffect } from "react";
 import gsap from "gsap";
 
@@ -43,8 +43,6 @@ export function pageEnter(el: HTMLElement | null) {
  *  - cinematic entrance timeline (short; returning users get a minimal fade)
  *  - magnetic delegation for [data-magnetic] (bounded, fine-pointer only)
  *  - spotlight delegation for [data-spotlight] (CSS vars --mx/--my)
- *  - cursor ring enhancement (native cursor retained; Settings toggle;
- *    off on touch / reduced motion)
  * All listeners cleaned up on unmount; gsap.context revert.
  */
 export function MotionRoot() {
@@ -106,38 +104,6 @@ export function MotionRoot() {
       window.addEventListener("pointermove", onSpot, { passive: true });
       cleanups.push(() => { window.removeEventListener("pointermove", onSpot); cancelAnimationFrame(raf); });
 
-      /* ---- cursor ring (native cursor retained) ---- */
-      if (localStorage.getItem("nexora-cursor") !== "off") {
-        const ring = document.createElement("div");
-        ring.className = "cursor-ring";
-        ring.setAttribute("aria-hidden", "true");
-        document.body.appendChild(ring);
-        const xTo = gsap.quickTo(ring, "x", { duration: 0.32, ease: EASE.soft });
-        const yTo = gsap.quickTo(ring, "y", { duration: 0.32, ease: EASE.soft });
-        let shown = false;
-        const onMove = (e: PointerEvent) => {
-          if (!shown) { shown = true; gsap.to(ring, { opacity: 1, duration: 0.25 }); }
-          xTo(e.clientX); yTo(e.clientY);
-          const interactive = (e.target as HTMLElement).closest("button,a,input,textarea,select,[role='button']");
-          ring.classList.toggle("is-hover", !!interactive);
-          const text = (e.target as HTMLElement).closest("input,textarea,.md,.code-src,[contenteditable]");
-          ring.classList.toggle("is-text", !!text);
-        };
-        const onDown = () => ring.classList.add("is-down");
-        const onUp = () => ring.classList.remove("is-down");
-        const onLeave = () => { shown = false; gsap.to(ring, { opacity: 0, duration: 0.2 }); };
-        window.addEventListener("pointermove", onMove, { passive: true });
-        window.addEventListener("pointerdown", onDown);
-        window.addEventListener("pointerup", onUp);
-        document.documentElement.addEventListener("pointerleave", onLeave);
-        cleanups.push(() => {
-          window.removeEventListener("pointermove", onMove);
-          window.removeEventListener("pointerdown", onDown);
-          window.removeEventListener("pointerup", onUp);
-          document.documentElement.removeEventListener("pointerleave", onLeave);
-          ring.remove();
-        });
-      }
     }
     return () => cleanups.forEach((fn) => fn());
   }, []);
