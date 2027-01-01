@@ -182,3 +182,11 @@ npm run screenshots       # 16 screenshots: 8 modules × 1440px/390px
 
 Tests: `npm test` (263 checks against a running server) and
 `node scripts/verify-r6.mjs` (81 UI checks at 1440/390/360).
+
+## Backend (Express)
+
+All server logic lives in [`backend/`](backend/README.md) — Node.js +
+Express + TypeScript: auth (email verification, OTP, magic link), chat AI
+proxy (Gemini/OpenRouter, keys in env only), history/folders, memory,
+Browser Agent, attachments and settings. Run it with `cd backend && npm
+install && npm run dev`.

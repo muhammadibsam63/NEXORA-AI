@@ -1,0 +1,57 @@
+// NEXORA Express backend smoke tests — ephemeral local DB, no secrets.
+import { spawn } from "node:child_process";
+import fs from "node:fs"; import os from "node:os"; import path from "node:path";
+const port = 4417, base = `http://127.0.0.1:${port}/api`;
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nexora-be-"));
+const srv = spawn("node", ["dist/server.js"], { env: { ...process.env, PORT: String(port), NEXORA_DATA_DIR: dir, MONGODB_URI: "", GEMINI_API_KEY: "", OPENROUTER_API_KEY: "", BREVO_API_KEY: "" }, stdio: "pipe" });
+let pass = 0, fail = 0;
+const ok = (name, cond) => { cond ? pass++ : fail++; console.log(`${cond ? "PASS" : "FAIL"} ${name}`); };
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+try {
+  for (let i = 0; i < 50; i++) { try { const r = await fetch(`${base}/health`); if (r.ok) break; } catch {} await sleep(200); }
+  const health = await (await fetch(`${base}/health`)).json();
+  ok("health ok + dbMode local", health.ok && health.dbMode === "local");
+  ok("health honest ai/email flags", health.aiConfigured === false && health.emailConfigured === false);
+  const integ = await (await fetch(`${base}/integrations`)).json();
+  ok("integrations models listed", Array.isArray(integ.models) && integ.models.length > 0);
+  const unauth = await fetch(`${base}/conversations`);
+  ok("conversations 401 unauthenticated", unauth.status === 401);
+  const guest = await fetch(`${base}/auth/guest`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  const cookie = (guest.headers.get("set-cookie") || "").split(";")[0];
+  ok("guest session cookie issued", guest.ok && cookie.startsWith("nexora_session="));
+  const H = { "Content-Type": "application/json", Cookie: cookie };
+  const me = await (await fetch(`${base}/auth/me`, { headers: H })).json();
+  ok("auth/me guest", me.user?.guest === true);
+  const conv = await (await fetch(`${base}/conversations`, { method: "POST", headers: H, body: JSON.stringify({ title: "Express test" }) })).json();
+  ok("conversation create", !!conv.conversation?.id);
+  const list = await (await fetch(`${base}/conversations`, { headers: H })).json();
+  ok("conversation list + folders array", list.conversations.length === 1 && Array.isArray(list.folders));
+  const bulk = await (await fetch(`${base}/conversations/bulk`, { method: "POST", headers: H, body: JSON.stringify({ ids: [conv.conversation.id], action: "folder", folder: "Work" }) })).json();
+  ok("folder assign via bulk", bulk.ok && bulk.affected === 1);
+  const mem = await fetch(`${base}/memories`, { method: "POST", headers: H, body: JSON.stringify({ text: "Likes Roman Urdu replies" }) });
+  ok("memory create", mem.ok);
+  const chat = await fetch(`${base}/chat`, { method: "POST", headers: H, body: JSON.stringify({ conversationId: conv.conversation.id, message: "Assalamualaikum jan" }) });
+  const sse = await chat.text();
+  ok("chat SSE stream responds (basic mode, no key)", chat.ok && sse.length > 20);
+  const fd = new FormData(); fd.append("file", new Blob(["NEXORA attachment test content"], { type: "text/plain" }), "note.txt");
+  const doc = await fetch(`${base}/documents`, { method: "POST", headers: { Cookie: cookie }, body: fd });
+  ok("attachment upload parsed", doc.ok);
+  const browser = await (await fetch(`${base}/browser/state`, { headers: H })).json();
+  ok("browser agent state", "state" in browser);
+  const settings = await (await fetch(`${base}/settings`, { headers: H })).json();
+  ok("settings + voice/config fields", !!settings.settings && "theme" in settings.settings);
+  const fake = await fetch(`${base}/auth/register`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "T", email: "x@mailinator.com", password: "secret1" }) });
+  ok("disposable email rejected", fake.status >= 400);
+  const otp = await fetch(`${base}/auth/otp/request`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "nobody@example.com" }) });
+  ok("OTP request enumeration-safe", otp.ok);
+  const magic = await fetch(`${base}/auth/magic/request`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email: "nobody@example.com" }) });
+  ok("magic-link request enumeration-safe", magic.ok);
+  const pre = await fetch(`${base}/chat`, { method: "OPTIONS", headers: { Origin: "https://nexora-ai-md.vercel.app" } });
+  ok("CORS preflight frontend origin", pre.status === 204 && pre.headers.get("access-control-allow-origin") === "https://nexora-ai-md.vercel.app");
+  const evil = await fetch(`${base}/conversations`, { method: "POST", headers: { ...H, Origin: "https://evil.example" }, body: "{}" });
+  ok("cross-site mutation origin blocked", evil.status === 403);
+  const sessions = await fetch(`${base}/sessions`, { headers: H });
+  ok("sessions list", sessions.ok);
+} finally { srv.kill(); fs.rmSync(dir, { recursive: true, force: true }); }
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);
